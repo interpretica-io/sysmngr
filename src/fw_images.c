@@ -527,7 +527,6 @@ static operation_args firmware_image_download_args = {
 		"FileSize",
 		"CheckSumAlgorithm",
 		"CheckSum",
-		"CommandKey",
 #ifdef SYSMNGR_VENDOR_EXTENSIONS
 		CUSTOM_PREFIX"KeepConfig",
 #endif
