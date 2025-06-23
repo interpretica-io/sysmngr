@@ -108,7 +108,7 @@ bool validate_file_system_size(const char *file_size)
 }
 
 void send_transfer_complete_event(struct ubus_context *ubus_ctx, const char *command, const char *obj_path, const char *transfer_url,
-	char *fault_string, time_t start_t, time_t complete_t, const char *commandKey, const char *transfer_type)
+	char *fault_string, time_t start_t, time_t complete_t, const char *commandKey, const char *transfer_type, const char *requestor)
 {
 	char start_time[32] = {0};
 	char complete_time[32] = {0};
@@ -123,15 +123,11 @@ void send_transfer_complete_event(struct ubus_context *ubus_ctx, const char *com
 	blobmsg_add_string(&bb, "name", "Device.LocalAgent.TransferComplete!");
 	void *arr = blobmsg_open_array(&bb, "input");
 
-	fill_blob_param(&bb, "Command", command, DMT_TYPE[DMT_STRING], 0);
-	if(commandKey)
-		fill_blob_param(&bb, "CommandKey", commandKey, DMT_TYPE[DMT_STRING], 0);
-	else
-		fill_blob_param(&bb, "CommandKey", "", DMT_TYPE[DMT_STRING], 0);
-
-	fill_blob_param(&bb, "Requestor", "", DMT_TYPE[DMT_STRING], 0);
+	fill_blob_param(&bb, "Command", command ? command : "", DMT_TYPE[DMT_STRING], 0);
+	fill_blob_param(&bb, "CommandKey", commandKey ? commandKey : "", DMT_TYPE[DMT_STRING], 0);
+	fill_blob_param(&bb, "Requestor", requestor ? requestor : "", DMT_TYPE[DMT_STRING], 0);
 	fill_blob_param(&bb, "TransferType", transfer_type, DMT_TYPE[DMT_STRING], 0);
-	fill_blob_param(&bb, "Affected", obj_path, DMT_TYPE[DMT_STRING], 0);
+	fill_blob_param(&bb, "Affected", obj_path ? obj_path : "", DMT_TYPE[DMT_STRING], 0);
 	fill_blob_param(&bb, "TransferURL", transfer_url, DMT_TYPE[DMT_STRING], 0);
 	fill_blob_param(&bb, "StartTime", start_time, DMT_TYPE[DMT_STRING], 0);
 	fill_blob_param(&bb, "CompleteTime", complete_time, DMT_TYPE[DMT_STRING], 0);

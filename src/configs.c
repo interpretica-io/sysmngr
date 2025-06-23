@@ -53,7 +53,7 @@ static int dmmap_synchronizeVcfInst(struct dmctx *dmctx, DMNODE *parent_node, vo
 }
 
 static int bbf_config_backup(struct ubus_context *ctx, const char *url, const char *username, const char *password,
-		char *config_name, const char *command, const char *obj_path)
+		char *config_name, const char *command, const char *obj_path, const char *cmd_key, const char *requestor)
 {
 	int res = 0;
 	char fault_msg[128] = {0};
@@ -79,7 +79,7 @@ static int bbf_config_backup(struct ubus_context *ctx, const char *url, const ch
 
 end:
 	// Send the transfer complete event
-	send_transfer_complete_event(ctx, command, obj_path, url, fault_msg, start_time, complete_time, NULL, "Upload");
+	send_transfer_complete_event(ctx, command, obj_path, url, fault_msg, start_time, complete_time, cmd_key, "Upload", requestor);
 
 	// Remove temporary file
 	if (file_exists(CONFIG_BACKUP) && remove(CONFIG_BACKUP))
@@ -91,7 +91,7 @@ end:
 
 static int bbf_config_restore(struct ubus_context *ctx, const char *url, const char *username, const char *password,
 		const char *file_size, const char *checksum_algorithm, const char *checksum,
-		const char *command, const char *obj_path)
+		const char *command, const char *obj_path, const char *cmd_key, const char *requestor)
 {
 	char config_restore[256] = {0};
 	int res = 0;
@@ -134,7 +134,7 @@ static int bbf_config_restore(struct ubus_context *ctx, const char *url, const c
 
 end:
 	// Send the transfer complete event
-	send_transfer_complete_event(ctx, command, obj_path, url, fault_msg, start_time, complete_time, NULL, "Download");
+	send_transfer_complete_event(ctx, command, obj_path, url, fault_msg, start_time, complete_time, cmd_key, "Download", requestor);
 
 	// Remove temporary file
 	if (file_exists(config_restore) && strncmp(url, FILE_URI, strlen(FILE_URI)) && remove(config_restore))
@@ -254,16 +254,24 @@ static int get_operate_args_DeviceInfoVendorConfigFile_Backup(char *refparam, st
 
 static int operate_DeviceInfoVendorConfigFile_Backup(char *refparam, struct dmctx *ctx, void *data, char *instance, char *value, int action)
 {
-	const char *backup_command = "Backup()";
+	char backup_command[270] = {0};
 	char backup_path[256] = {'\0'};
 	char *vcf_name = NULL;
+	char *cmdkey = NULL, *reqst = NULL;
 
 	char *ret = DM_STRRCHR(refparam, '.');
 	if (!ret)
 		return USP_FAULT_INVALID_ARGUMENT;
 
-	if ((ret - refparam + 2) < sizeof(backup_path))
+	if ((ret - refparam + 2) < sizeof(backup_path)) {
 		snprintf(backup_path, ret - refparam + 2, "%s", refparam);
+	}
+
+	if (ctx->dm_type == BBFDM_USP) {
+		snprintf(backup_command, sizeof(backup_command), "%s", refparam);
+		cmdkey = dmjson_get_value((json_object *)value, 1, "__BBF_CommandKey");
+		reqst = dmjson_get_value((json_object *)value, 1, "__BBF_Requestor");
+	}
 
 	char *url = dmjson_get_value((json_object *)value, 1, "URL");
 	if (url[0] == '\0')
@@ -274,7 +282,7 @@ static int operate_DeviceInfoVendorConfigFile_Backup(char *refparam, struct dmct
 
 	dmuci_get_value_by_section_string(((struct dm_data *)data)->config_section, "name", &vcf_name);
 
-	int res = bbf_config_backup(ctx->ubus_ctx, url, user, pass, vcf_name, backup_command, backup_path);
+	int res = bbf_config_backup(ctx->ubus_ctx, url, user, pass, vcf_name, backup_command, backup_path, cmdkey, reqst);
 
 	return res ? USP_FAULT_COMMAND_FAILURE : 0;
 }
@@ -300,15 +308,23 @@ static int get_operate_args_DeviceInfoVendorConfigFile_Restore(char *refparam, s
 
 static int operate_DeviceInfoVendorConfigFile_Restore(char *refparam, struct dmctx *ctx, void *data, char *instance, char *value, int action)
 {
-	const char *restore_command = "Restore()";
+	char restore_command[270] = {0};
 	char restore_path[256] = {'\0'};
+	char *cmd_key = NULL, *reqstr = NULL;
 
 	char *ret = DM_STRRCHR(refparam, '.');
 	if (!ret)
 		return USP_FAULT_INVALID_ARGUMENT;
 
-	if ((ret - refparam + 2) < sizeof(restore_path))
+	if ((ret - refparam + 2) < sizeof(restore_path)) {
 		snprintf(restore_path, ret - refparam + 2, "%s", refparam);
+	}
+
+	if (ctx->dm_type == BBFDM_USP) {
+		snprintf(restore_command, sizeof(restore_command), "%s", refparam);
+		cmd_key = dmjson_get_value((json_object *)value, 1, "__BBF_CommandKey");
+		reqstr = dmjson_get_value((json_object *)value, 1, "__BBF_Requestor");
+	}
 
 	char *url = dmjson_get_value((json_object *)value, 1, "URL");
 	if (url[0] == '\0')
@@ -320,7 +336,7 @@ static int operate_DeviceInfoVendorConfigFile_Restore(char *refparam, struct dmc
 	char *checksum_algorithm = dmjson_get_value((json_object *)value, 1, "CheckSumAlgorithm");
 	char *checksum = dmjson_get_value((json_object *)value, 1, "CheckSum");
 
-	int res = bbf_config_restore(ctx->ubus_ctx, url, user, pass, file_size, checksum_algorithm, checksum, restore_command, restore_path);
+	int res = bbf_config_restore(ctx->ubus_ctx, url, user, pass, file_size, checksum_algorithm, checksum, restore_command, restore_path, cmd_key, reqstr);
 
 	return res ? USP_FAULT_COMMAND_FAILURE : 0;
 }

@@ -17,6 +17,22 @@ struct sysupgrade_ev_data {
 	bool status;
 };
 
+struct fw_download_data {
+	char *url;
+	char *auto_activate;
+	char *username;
+	char *password;
+	char *file_size;
+	char *checksum_algorithm;
+	char *checksum;
+	char *bank_id;
+	char *command;
+	char *obj_path;
+	char *commandKey;
+	char *keep_config;
+	char *requestor;
+};
+
 #define CRONTABS_ROOT "/etc/crontabs/root"
 #define ACTIVATE_HANDLER_FILE "/usr/share/bbfdm/scripts/bbf_activate_handler.sh"
 #define COPY_CONFIG_CMD "/etc/sysmngr/fwbank call copy_config 2> /dev/null"
@@ -195,9 +211,7 @@ static void dmubus_receive_sysupgrade(struct ubus_context *ctx, struct ubus_even
 	return;
 }
 
-static int bbf_fw_image_download(struct ubus_context *ctx, const char *url, const char *auto_activate, const char *username, const char *password,
-		const char *file_size, const char *checksum_algorithm, const char *checksum,
-		const char *bank_id, const char *command, const char *obj_path, const char *commandKey, const char *keep)
+static int bbf_fw_image_download(struct ubus_context *ctx, struct fw_download_data *dw_data)
 {
 	char fw_image_path[256] = {0};
 	json_object *json_obj = NULL;
@@ -210,7 +224,7 @@ static int bbf_fw_image_download(struct ubus_context *ctx, const char *url, cons
 	DM_STRNCPY(fw_image_path, "/tmp/firmware-XXXXXX", sizeof(fw_image_path));
 
 	// Check the file system size if there is sufficient space for downloading the firmware image
-	if (!validate_file_system_size(file_size)) {
+	if (!validate_file_system_size(dw_data->file_size)) {
 		res = -1;
 		snprintf(fault_msg, sizeof(fault_msg), "Available memory space is lower than required for downloading");
 		goto end;
@@ -226,18 +240,18 @@ static int bbf_fw_image_download(struct ubus_context *ctx, const char *url, cons
 	}
 
 	// Download the firmware image
-	long res_code = download_file(fw_image_path, url, username, password);
+	long res_code = download_file(fw_image_path, dw_data->url, dw_data->username, dw_data->password);
 	complete_time = time(NULL);
 
 	// Check if the download operation was successful
-	if (!validate_server_response_code(url, res_code)) {
+	if (!validate_server_response_code(dw_data->url, res_code)) {
 		snprintf(fault_msg, sizeof(fault_msg), "Download operation is failed, fault code (%ld)", res_code);
 		res = -1;
 		goto end;
 	}
 
 	// Validate the CheckSum value according to its algorithm
-	if (!validate_checksum_value(fw_image_path, checksum_algorithm, checksum)) {
+	if (!validate_checksum_value(fw_image_path, dw_data->checksum_algorithm, dw_data->checksum)) {
 		res = -1;
 		snprintf(fault_msg, sizeof(fault_msg), "Checksum of the file is not matched with the specified value");
 		goto end;
@@ -263,17 +277,17 @@ static int bbf_fw_image_download(struct ubus_context *ctx, const char *url, cons
 		goto end;
 	}
 
-	string_to_bool(auto_activate, &activate);
+	string_to_bool(dw_data->auto_activate, &activate);
 
 	// Apply Firmware Image
-	if (!fwbank_upgrade(fw_image_path, activate, bank_id, DM_STRLEN(keep) ? keep : "1")) {
+	if (!fwbank_upgrade(fw_image_path, activate, dw_data->bank_id, DM_STRLEN(dw_data->keep_config) ? dw_data->keep_config : "1")) {
 		res = 1;
 		snprintf(fault_msg, sizeof(fault_msg), "Internal error occurred when applying the firmware");
 		goto end;
 	}
 
 	struct sysupgrade_ev_data ev_data = {
-		.bank_id = bank_id,
+		.bank_id = dw_data->bank_id,
 		.status = false,
 	};
 
@@ -292,10 +306,11 @@ static int bbf_fw_image_download(struct ubus_context *ctx, const char *url, cons
 
 end:
 	// Send the transfer complete event
-	send_transfer_complete_event(ctx, command, obj_path, url, fault_msg, start_time, complete_time, commandKey, "Download");
+	send_transfer_complete_event(ctx, dw_data->command, dw_data->obj_path, dw_data->url, fault_msg, start_time, complete_time,
+	                             dw_data->commandKey, "Download", dw_data->requestor);
 
 	// Remove temporary file if ubus upgrade failed and file exists
-	if (file_exists(fw_image_path) && strncmp(url, FILE_URI, strlen(FILE_URI)))
+	if (file_exists(fw_image_path) && strncmp(dw_data->url, FILE_URI, strlen(FILE_URI)))
 		remove(fw_image_path);
 
 	return res;
@@ -542,40 +557,48 @@ static int get_operate_args_DeviceInfoFirmwareImage_Download(char *refparam, str
 
 static int operate_DeviceInfoFirmwareImage_Download(char *refparam, struct dmctx *ctx, void *data, char *instance, char *value, int action)
 {
-	const char *command = "Download()";
 	char obj_path[256] = {0};
-	char *keep_config = NULL;
+	struct fw_download_data dw_data;
+
+	memset(&dw_data, 0, sizeof(struct fw_download_data));
 
 	char *ret = DM_STRRCHR(refparam, '.');
 	if (!ret)
 		return USP_FAULT_INVALID_ARGUMENT;
 
-	if ((ret - refparam + 2) < sizeof(obj_path))
+	if ((ret - refparam + 2) < sizeof(obj_path)) {
 		snprintf(obj_path, ret - refparam + 2, "%s", refparam);
+	}
 
-	char *url = dmjson_get_value((json_object *)value, 1, "URL");
-	if (url[0] == '\0')
+	if (ctx->dm_type == BBFDM_USP) {
+		dw_data.command = dmstrdup(refparam);
+		dw_data.commandKey = dmjson_get_value((json_object *)value, 1, "__BBF_CommandKey");
+		dw_data.requestor = dmjson_get_value((json_object *)value, 1, "__BBF_Requestor");
+	}
+
+	dw_data.url = dmjson_get_value((json_object *)value, 1, "URL");
+	if (DM_STRLEN(dw_data.url) == 0)
 		return USP_FAULT_INVALID_ARGUMENT;
 
 	// Assuming auto activate as false, if not provided by controller, in case of strict validation,
 	// this should result into a fault
-	char *auto_activate = dmjson_get_value((json_object *)value, 1, "AutoActivate");
-	if (DM_STRLEN(auto_activate) == 0)
-		auto_activate = dmstrdup("0");
+	dw_data.auto_activate = dmjson_get_value((json_object *)value, 1, "AutoActivate");
+	if (DM_STRLEN(dw_data.auto_activate) == 0)
+		dw_data.auto_activate = dmstrdup("0");
 
-	char *username = dmjson_get_value((json_object *)value, 1, "Username");
-	char *password = dmjson_get_value((json_object *)value, 1, "Password");
-	char *file_size = dmjson_get_value((json_object *)value, 1, "FileSize");
-	char *checksum_algorithm = dmjson_get_value((json_object *)value, 1, "CheckSumAlgorithm");
-	char *checksum = dmjson_get_value((json_object *)value, 1, "CheckSum");
-	char *commandKey = dmjson_get_value((json_object *)value, 1, "CommandKey");
+	dw_data.username = dmjson_get_value((json_object *)value, 1, "Username");
+	dw_data.password = dmjson_get_value((json_object *)value, 1, "Password");
+	dw_data.file_size = dmjson_get_value((json_object *)value, 1, "FileSize");
+	dw_data.checksum_algorithm = dmjson_get_value((json_object *)value, 1, "CheckSumAlgorithm");
+	dw_data.checksum = dmjson_get_value((json_object *)value, 1, "CheckSum");
 
 #ifdef SYSMNGR_VENDOR_EXTENSIONS
-	keep_config = dmjson_get_value((json_object *)value, 1, CUSTOM_PREFIX"KeepConfig");
+	dw_data.keep_config = dmjson_get_value((json_object *)value, 1, CUSTOM_PREFIX"KeepConfig");
 #endif
-	char *bank_id = get_fwbank_option_value(data, "id");
+	dw_data.bank_id = get_fwbank_option_value(data, "id");
+	dw_data.obj_path = dmstrdup(obj_path);
 
-	int res = bbf_fw_image_download(ctx->ubus_ctx, url, auto_activate, username, password, file_size, checksum_algorithm, checksum, bank_id, command, obj_path, commandKey, keep_config);
+	int res = bbf_fw_image_download(ctx->ubus_ctx, &dw_data);
 
 	if (res == 1) {
 		bbfdm_set_fault_message(ctx, "Firmware validation failed");
