@@ -126,7 +126,7 @@ int main(int argc, char **argv)
 	sysmngr_memory_init();
 #endif
 
-	if (bbfdm_ubus_regiter_init(&bbfdm_ctx))
+	if (bbfdm_ubus_register_init(&bbfdm_ctx))
 		goto out;
 
 #ifdef SYSMNGR_FWBANK_UBUS_SUPPORT
@@ -157,7 +157,7 @@ out:
 	sysmngr_clean_fwbank_dump(&bbfdm_ctx.ubus_ctx);
 #endif
 
-	bbfdm_ubus_regiter_free(&bbfdm_ctx);
+	bbfdm_ubus_register_free(&bbfdm_ctx);
 	closelog();
 
 	return 0;
