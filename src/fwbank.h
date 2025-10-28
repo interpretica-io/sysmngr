@@ -16,7 +16,7 @@ extern struct blobmsg_policy sysmngr_dump_policy[];
 extern struct blobmsg_policy sysmngr_bank_policy[];
 
 struct blob_buf *sysmngr_fwbank_dump(void);
-int sysmngr_fwbank_set_bootbank(uint32_t bank_id, struct ubus_request_data *req);
+bool sysmngr_fwbank_set_bootbank(uint32_t bank_id);
 int sysmngr_fwbank_upgrade(const char *path, bool auto_activate, uint32_t bank_id, bool keep_settings, struct ubus_request_data *req);
 
 void sysmngr_fwbank_refresh_global_dump(void);

@@ -120,9 +120,7 @@ static void fwbank_copy_config(void)
 
 static bool fwbank_set_bootbank(const char *bank_id)
 {
-	int res = sysmngr_fwbank_set_bootbank((uint32_t)DM_STRTOUL(bank_id), NULL);
-
-	return !res ? true : false;
+	return sysmngr_fwbank_set_bootbank((uint32_t)DM_STRTOUL(bank_id));
 }
 
 static bool fwbank_upgrade(const char *path, bool activate, const char *bank_id, const char *keep_settings)
