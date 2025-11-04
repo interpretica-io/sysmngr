@@ -538,20 +538,26 @@ static void fwbank_upgrade_finish_callback(struct ubus_context *ctx, struct ubus
 	return;
 }
 
-int sysmngr_fwbank_upgrade(const char *path, bool auto_activate, uint32_t bank_id, bool keep_settings, struct ubus_request_data *req)
+static int sysmngr_fwbank_upgrade(struct blob_buf *bbp, int bank_id, struct ubus_request_data *req)
 {
+	char *str = NULL;
 	char cmd[1024] = {0};
+	int res = 0;
 
-	snprintf(cmd, sizeof(cmd), "echo '{\"path\":\"%s\", \"auto_activate\":%d, \"bank\":%u, \"keep_settings\":%d}' | %s 2>/dev/null",
-			path, auto_activate, bank_id, keep_settings, FWBANK_UPGRADE_CMD);
-
-	int res = sysmngr_task_fork(fwbank_upgrade_finish_callback, cmd, 60, req, bank_id);
-	if (res) {
-		BBFDM_ERR("Failed to start task for fwbank upgrade command");
+	str = blobmsg_format_json(bbp->head, true);
+	if (str == NULL) {
 		return -1;
 	}
 
-	return 0;
+	snprintf(cmd, sizeof(cmd), "echo '%s' | %s 2>/dev/null", str, FWBANK_UPGRADE_CMD);
+	res = sysmngr_task_fork(fwbank_upgrade_finish_callback, cmd, 60, req, bank_id);
+	if (res) {
+		BBFDM_ERR("Failed to start task for fwbank upgrade command");
+		res = -1;
+	}
+
+	FREE(str);
+	return res;
 }
 
 static int dump_handler(struct ubus_context *ctx, struct ubus_object *obj,
@@ -640,6 +646,8 @@ enum {
 	UPGRADE_AUTO_ACTIVATE,
 	UPGRADE_BANK,
 	UPGRADE_KEEP_SETTINGS,
+	UPGRADE_KEEP_OPCONF,
+	UPGRADE_CONFIG_MODE,
 	__UPGRADE_MAX
 };
 
@@ -648,6 +656,8 @@ static const struct blobmsg_policy upgrade_policy[] = {
 	[UPGRADE_AUTO_ACTIVATE] = { .name = "auto_activate", .type = BLOBMSG_TYPE_BOOL },
 	[UPGRADE_BANK] = { .name = "bank", .type = BLOBMSG_TYPE_INT32 },
 	[UPGRADE_KEEP_SETTINGS] = { .name = "keep_settings", .type = BLOBMSG_TYPE_BOOL},
+	[UPGRADE_KEEP_OPCONF] = { .name = "keep_opconf", .type = BLOBMSG_TYPE_BOOL},
+	[UPGRADE_CONFIG_MODE] = { .name = "config_scope", .type = BLOBMSG_TYPE_STRING},
 };
 
 static int upgrade_handler(struct ubus_context *ctx, struct ubus_object *obj,
@@ -655,11 +665,11 @@ static int upgrade_handler(struct ubus_context *ctx, struct ubus_object *obj,
 		    struct blob_attr *msg)
 {
 	struct blob_attr *tb[__UPGRADE_MAX];
-	char *fw_path = NULL;
 	uint32_t bank_id = 0;
-	bool auto_activate = false;
-	bool keep_settings = false;
+	char *tmp_string = NULL;
+	bool tmp_boolean = false;
 	int res = 0;
+	struct blob_buf bb = {0};
 
 	if (blobmsg_parse(upgrade_policy, __UPGRADE_MAX, tb, blob_data(msg), blob_len(msg))) {
 		BBFDM_ERR("Failed to parse the 'upgrade' message");
@@ -667,22 +677,53 @@ static int upgrade_handler(struct ubus_context *ctx, struct ubus_object *obj,
 	}
 
 	if (tb[UPGRADE_PATH])
-		fw_path = blobmsg_get_string(tb[UPGRADE_PATH]);
+		tmp_string = blobmsg_get_string(tb[UPGRADE_PATH]);
 
-	if (tb[UPGRADE_AUTO_ACTIVATE])
-		auto_activate = blobmsg_get_bool(tb[UPGRADE_AUTO_ACTIVATE]);
+	if (DM_STRLEN(tmp_string) == 0) {
+		BBFDM_ERR("Path missing, aborting upgrade!!!");
+		return UBUS_STATUS_UNKNOWN_ERROR;
+	}
 
-	if (tb[UPGRADE_BANK])
+	if (tb[UPGRADE_BANK]) {
 		bank_id = blobmsg_get_u32(tb[UPGRADE_BANK]);
+	} else {
+		BBFDM_ERR("bank missing, aborting upgrade!!!");
+		return UBUS_STATUS_UNKNOWN_ERROR;
+	}
 
-	if (tb[UPGRADE_KEEP_SETTINGS])
-		keep_settings = blobmsg_get_bool(tb[UPGRADE_KEEP_SETTINGS]);
+	memset(&bb, 0, sizeof(struct blob_buf));
+	blob_buf_init(&bb, 0);
 
-	res = sysmngr_fwbank_upgrade(fw_path, auto_activate, bank_id, keep_settings, req);
+	blobmsg_add_string(&bb, "path", tmp_string);
+	blobmsg_add_u32(&bb, "bank", bank_id);
+
+	// default values will be enforced in fwbank script
+	if (tb[UPGRADE_AUTO_ACTIVATE]) {
+		tmp_boolean = blobmsg_get_bool(tb[UPGRADE_AUTO_ACTIVATE]);
+		blobmsg_add_u8(&bb, "auto_activate", tmp_boolean);
+	} else {
+		blobmsg_add_u8(&bb, "auto_activate", false);
+	}
+
+	if (tb[UPGRADE_KEEP_SETTINGS]) {
+		tmp_boolean = blobmsg_get_bool(tb[UPGRADE_KEEP_SETTINGS]);
+		blobmsg_add_u8(&bb, "keep_settings", tmp_boolean);
+	}
+
+	if (tb[UPGRADE_KEEP_OPCONF]) {
+		tmp_boolean = blobmsg_get_bool(tb[UPGRADE_KEEP_OPCONF]);
+		blobmsg_add_u8(&bb, "keep_opconf", tmp_boolean);
+	}
+
+	if (tb[UPGRADE_CONFIG_MODE]) {
+		tmp_string = blobmsg_get_string(tb[UPGRADE_CONFIG_MODE]);
+		blobmsg_add_string(&bb, "config_scope", tmp_string);
+	}
+
+	res = sysmngr_fwbank_upgrade(&bb, bank_id, req);
+	blob_buf_free(&bb);
 
 	if (res) {
-		struct blob_buf bb = {0};
-
 		memset(&bb, 0, sizeof(struct blob_buf));
 		blob_buf_init(&bb, 0);
 		blobmsg_add_string(&bb, "result", "failure");

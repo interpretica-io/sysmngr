@@ -30,12 +30,13 @@ struct fw_download_data {
 	char *obj_path;
 	char *commandKey;
 	char *keep_config;
+	char *keep_opconf;
+	char *config_scope;
 	char *requestor;
 };
 
 #define CRONTABS_ROOT "/etc/crontabs/root"
 #define ACTIVATE_HANDLER_FILE "/usr/share/bbfdm/scripts/bbf_activate_handler.sh"
-#define COPY_CONFIG_CMD "/etc/sysmngr/fwbank call copy_config 2> /dev/null"
 #define MAX_TIME_WINDOW 5
 
 /*************************************************************
@@ -111,11 +112,39 @@ static char *get_fwbank_bank_id(const char *option_name)
 	return bank_id ? bank_id : "";
 }
 
-static void fwbank_copy_config(void)
+static void fwbank_copy_config(const char *keep_settings, const char *keep_opconf, const char *config_scope)
 {
-	char output[64] = {0};
+	char cmd[256] = {0};
+	struct blob_buf bb = {0};
+	bool res = false;
+	char *str = NULL;
 
-	run_cmd(COPY_CONFIG_CMD, output, sizeof(output));
+	memset(&bb, 0, sizeof(struct blob_buf));
+	blob_buf_init(&bb, 0);
+
+	if (DM_STRLEN(keep_settings) != 0) {
+		string_to_bool(keep_settings, &res);
+		blobmsg_add_u8(&bb, "keep_settings", res);
+	}
+
+	if (DM_STRLEN(keep_opconf) != 0) {
+		string_to_bool(keep_opconf, &res);
+		blobmsg_add_u8(&bb, "keep_opconf", res);
+	}
+
+	if (DM_STRLEN(config_scope) != 0) {
+		blobmsg_add_string(&bb, "config_scope", config_scope);
+	}
+
+	str = blobmsg_format_json(bb.head, true);
+	if (str) {
+		char output[256] = {0};
+		snprintf(cmd, sizeof(cmd), "echo '%s' |/etc/sysmngr/fwbank call copy_config 2> /dev/null", str);
+		run_cmd(cmd, output, sizeof(output));
+		FREE(str);
+	} else {
+		BBFDM_ERR("Failed to get json from blob");
+	}
 }
 
 static bool fwbank_set_bootbank(const char *bank_id)
@@ -123,17 +152,41 @@ static bool fwbank_set_bootbank(const char *bank_id)
 	return sysmngr_fwbank_set_bootbank((uint32_t)DM_STRTOUL(bank_id));
 }
 
-static bool fwbank_upgrade(const char *path, bool activate, const char *bank_id, const char *keep_settings)
+static bool fwbank_upgrade(const char *fw_path, struct fw_download_data *dw_data)
 {
+	json_object *jp_in = NULL;
 	json_object *json_obj = NULL;
-	bool res = true;
+	bool res = false;
 
-	if (activate == false) {
-		dmubus_call_blocking("fwbank", "upgrade", UBUS_ARGS{{"path", path, String}, {"auto_activate", "0", Boolean}, {"bank", bank_id, Integer}, {"keep_settings", "0", Boolean}}, 4, &json_obj);
-	} else {
-		dmubus_call_blocking("fwbank", "upgrade", UBUS_ARGS{{"path", path, String}, {"auto_activate", "1", Boolean}, {"bank", bank_id, Integer}, {"keep_settings", keep_settings, Boolean}}, 4, &json_obj);
+	jp_in = json_object_new_object();
+	if (jp_in == NULL) {
+		BBFDM_ERR("Failed to create json object");
+		return false;
 	}
 
+	json_object_object_add(jp_in, "path", json_object_new_string(fw_path));
+	json_object_object_add(jp_in, "bank", json_object_new_int(strtol(dw_data->bank_id, NULL, 10)));
+	if (DM_STRLEN(dw_data->auto_activate) != 0) {
+		string_to_bool(dw_data->auto_activate, &res);
+		json_object_object_add(jp_in, "auto_activate", json_object_new_boolean(res));
+	}
+
+	if (DM_STRLEN(dw_data->keep_config) != 0) {
+		string_to_bool(dw_data->keep_config, &res);
+		json_object_object_add(jp_in, "keep_settings", json_object_new_boolean(res));
+	}
+
+	if (DM_STRLEN(dw_data->keep_opconf) != 0) {
+		string_to_bool(dw_data->keep_opconf, &res);
+		json_object_object_add(jp_in, "keep_opconf", json_object_new_boolean(res));
+	}
+
+	if (DM_STRLEN(dw_data->config_scope) != 0) {
+		json_object_object_add(jp_in, "config_scope", json_object_new_string(dw_data->config_scope));
+	}
+
+	res = true;
+	dmubus_call_blob_blocking("fwbank", "upgrade", jp_in, &json_obj);
 	if (json_obj) {
 		char *result = dmjson_get_value(json_obj, 1, "result");
 		res = (DM_LSTRCMP(result, "ok") == 0) ? true : false;
@@ -141,6 +194,9 @@ static bool fwbank_upgrade(const char *path, bool activate, const char *bank_id,
 
 	if (json_obj != NULL)
 		json_object_put(json_obj);
+
+	if (jp_in)
+		json_object_put(jp_in);
 
 	return res;
 }
@@ -278,10 +334,8 @@ static int bbf_fw_image_download(struct ubus_context *ctx, struct fw_download_da
 		goto end;
 	}
 
-	string_to_bool(dw_data->auto_activate, &activate);
-
 	// Apply Firmware Image
-	if (!fwbank_upgrade(fw_image_path, activate, dw_data->bank_id, DM_STRLEN(dw_data->keep_config) ? dw_data->keep_config : "1")) {
+	if (!fwbank_upgrade(fw_image_path, dw_data)) {
 		res = 1;
 		snprintf(fault_msg, sizeof(fault_msg), "Internal error occurred when applying the firmware");
 		goto end;
@@ -293,7 +347,6 @@ static int bbf_fw_image_download(struct ubus_context *ctx, struct fw_download_da
 	};
 
 	dmubus_wait_for_event("sysupgrade", 120, &ev_data, dmubus_receive_sysupgrade, NULL);
-
 	if (ev_data.status == false) {
 		res = 1;
 		snprintf(fault_msg, sizeof(fault_msg), "Failed to apply the downloaded image file");
@@ -301,6 +354,7 @@ static int bbf_fw_image_download(struct ubus_context *ctx, struct fw_download_da
 	}
 
 	// Schedule a device Reboot, if auto activation is true
+	string_to_bool(dw_data->auto_activate, &activate);
 	if (activate) {
 		bbfdm_task_fork(_exec_reboot, NULL, NULL, NULL);
 	}
@@ -545,6 +599,8 @@ static operation_args firmware_image_download_args = {
 		"CheckSum",
 #ifdef SYSMNGR_VENDOR_EXTENSIONS
 		CUSTOM_PREFIX"KeepConfig",
+		CUSTOM_PREFIX"KeepOpConf",
+		CUSTOM_PREFIX"ConfigScope",
 #endif
 		NULL
 	}
@@ -595,6 +651,8 @@ static int operate_DeviceInfoFirmwareImage_Download(char *refparam, struct dmctx
 
 #ifdef SYSMNGR_VENDOR_EXTENSIONS
 	dw_data.keep_config = dmjson_get_value((json_object *)value, 1, CUSTOM_PREFIX"KeepConfig");
+	dw_data.keep_opconf = dmjson_get_value((json_object *)value, 1, CUSTOM_PREFIX"KeepOpConf");
+	dw_data.config_scope = dmjson_get_value((json_object *)value, 1, CUSTOM_PREFIX"ConfigScope");
 #endif
 	dw_data.bank_id = get_fwbank_option_value(data, "id");
 	dw_data.obj_path = dmstrdup(obj_path);
@@ -617,6 +675,8 @@ static operation_args firmware_image_activate_args = {
 		"TimeWindow.{i}.MaxRetries",
 #ifdef SYSMNGR_VENDOR_EXTENSIONS
 		CUSTOM_PREFIX"KeepConfig",
+		CUSTOM_PREFIX"KeepOpConf",
+		CUSTOM_PREFIX"ConfigScope",
 #endif
 		NULL
 	}
@@ -637,18 +697,15 @@ static int operate_DeviceInfoFirmwareImage_Activate(char *refparam, struct dmctx
 	char *user_message[MAX_TIME_WINDOW] = {0};
 	char *max_retries[MAX_TIME_WINDOW] = {0};
 	char *keep_config = NULL;
-	bool bKeepConfig = false;
+	char *keep_opconf = NULL;
+	char *config_scope = NULL;
 	int res = 0, last_idx = -1;
 
 #ifdef SYSMNGR_VENDOR_EXTENSIONS
 	keep_config = dmjson_get_value((json_object *)value, 1, CUSTOM_PREFIX"KeepConfig");
+	keep_opconf = dmjson_get_value((json_object *)value, 1, CUSTOM_PREFIX"KeepOpConf");
+	config_scope = dmjson_get_value((json_object *)value, 1, CUSTOM_PREFIX"ConfigScope");
 #endif
-
-	if (DM_STRLEN(keep_config) == 0) {
-		bKeepConfig = true;
-	} else {
-		string_to_bool(keep_config, &bKeepConfig);
-	}
 
 	for (int i = 0; i < MAX_TIME_WINDOW; i++) {
 		char buf[32] = {0};
@@ -720,9 +777,10 @@ static int operate_DeviceInfoFirmwareImage_Activate(char *refparam, struct dmctx
 					ACTIVATE_HANDLER_FILE);
 
 			len = strlen(buffer);
-			snprintf(buffer+len, sizeof(buffer)-len, " '%s' '%s' '%ld' '%d' '%s' '%d' '%s'\n",
+			snprintf(buffer+len, sizeof(buffer)-len, " '%s' '%s' '%ld' '%d' '%s' '%s' '%s' '%s' '%s'\n",
 					mode[i], bank_id, (DM_STRTOL(end_time[i]) - DM_STRTOL(start_time[i])),
-					(i == last_idx), max_retries[i], bKeepConfig, user_message[i]);
+					(i == last_idx), max_retries[i], (keep_config)?keep_config:"1",
+					(keep_opconf)?keep_opconf:"1", config_scope, user_message[i]);
 
 			fprintf(file, "%s", buffer);
 		}
@@ -734,10 +792,7 @@ static int operate_DeviceInfoFirmwareImage_Activate(char *refparam, struct dmctx
 		if (!fwbank_set_bootbank(bank_id))
 			return USP_FAULT_COMMAND_FAILURE;
 
-		if (bKeepConfig == true) {
-			fwbank_copy_config();
-		}
-
+		fwbank_copy_config(keep_config, keep_opconf, config_scope);
 		bbfdm_task_fork(_exec_reboot, NULL, NULL, NULL);
 	}
 
