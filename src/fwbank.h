@@ -26,4 +26,8 @@ int sysmngr_unregister_fwbank(struct ubus_context *ubus_ctx);
 int sysmngr_init_fwbank_dump(struct ubus_context *ubus_ctx);
 int sysmngr_clean_fwbank_dump(struct ubus_context *ubus_ctx);
 
+#ifdef SYSMNGR_FWBANK_UBUS_SUPPORT
+void sysmngr_process_sysupgrade(struct ubus_context *ctx, struct ubus_event_handler *ev,
+				const char *type, struct blob_attr *msg);
+#endif
 #endif //__FWBANK_H

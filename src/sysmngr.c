@@ -137,6 +137,15 @@ int main(int argc, char **argv)
 	if (ubus_register_event_handler(bbfdm_ctx.ubus_ctx, &ev, "sysmngr.reload"))
 		goto out;
 
+#ifdef SYSMNGR_FWBANK_UBUS_SUPPORT
+	struct ubus_event_handler sysupgrade_ev = {
+		.cb = sysmngr_process_sysupgrade,
+	};
+
+	if (ubus_register_event_handler(bbfdm_ctx.ubus_ctx, &sysupgrade_ev, "sysupgrade"))
+		goto out;
+#endif
+
 	uloop_run();
 
 out:

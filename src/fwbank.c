@@ -796,3 +796,41 @@ int sysmngr_clean_fwbank_dump(struct ubus_context *ubus_ctx)
 	free_global_fwbank_dump(&g_fwbank_dump.output);
 	return 0;
 }
+
+#ifdef SYSMNGR_FWBANK_UBUS_SUPPORT
+static void schedule_fwbank_dump_refresh(struct uloop_timeout *timeout);
+struct uloop_timeout upgrade_event_timer = { .cb = schedule_fwbank_dump_refresh };
+
+void schedule_fwbank_dump_refresh(struct uloop_timeout *tm __attribute__((unused)))
+{
+	init_global_fwbank_dump();
+}
+
+void sysmngr_process_sysupgrade(struct ubus_context *ctx, struct ubus_event_handler *ev,
+				const char *type, struct blob_attr *msg)
+{
+	struct blob_attr *cur = NULL;
+	int rem;
+
+	if (!msg || !ev)
+		return;
+
+	BBFDM_INFO("Received sysupgrade event");
+	blobmsg_for_each_attr(cur, msg, rem) {
+		if (DM_STRCMP("status", blobmsg_name(cur)) == 0) {
+			char *attr_val = (char *)blobmsg_data(cur);
+
+			if (DM_STRCMP(attr_val, "Available") != 0) {
+				BBFDM_DEBUG("Sysupgrade status not Available. Refresh fwbank dump after 10sec.");
+				uloop_timeout_set(&upgrade_event_timer, 10 * 1000);
+				break;
+			} else {
+				init_global_fwbank_dump();
+				uloop_timeout_cancel(&upgrade_event_timer);
+				break;
+			}
+		}
+	}
+	return;
+}
+#endif
