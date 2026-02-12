@@ -130,6 +130,10 @@ static int bbf_config_restore(struct ubus_context *ctx, const char *url, const c
 	if (dmuci_import(NULL, config_restore)) {
 		snprintf(fault_msg, sizeof(fault_msg), "Failed to import the configurations");
 		res = -1;
+	} else {
+		// Need to remove dmmap
+		dmuci_set_value_varstate("dmmap", "dmmap", "cleanup", "1");
+		dmuci_commit_package_varstate("dmmap");
 	}
 
 end:
