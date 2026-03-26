@@ -186,14 +186,17 @@ static void scan_hwmon_sensors(json_object *sensors_array)
 			/* Try to read sensor label first, then hwmon name */
 			snprintf(label_path, sizeof(label_path), "%s/temp%d_label", hwmon_dir, i);
 			if (read_sysfs_string(label_path, name, sizeof(name)) < 0) {
+				char tmp[128] = {0};
+
 				snprintf(name_path, sizeof(name_path), "%s/name", hwmon_dir);
-				if (read_sysfs_string(name_path, name, sizeof(name)) < 0) {
-					snprintf(name, sizeof(name), "%s_temp%d", entry->d_name, i);
+				if (read_sysfs_string(name_path, tmp, sizeof(tmp)) < 0) {
+					snprintf(name, sizeof(name), "hwmon_%s_temp%d", entry->d_name, i);
 				} else {
-					/* Append temp index */
-					char suffix[32];
-					snprintf(suffix, sizeof(suffix), "_temp%d", i);
-					strncat(name, suffix, sizeof(name) - strlen(name) - 1);
+					if (strncmp(tmp, "mt7915", 6) == 0) {
+						snprintf(name, sizeof(name), "wifi_radio%s", tmp+6);
+					} else {
+						snprintf(name, sizeof(name), "hwmon_%s_temp_%d", tmp, i);
+					}
 				}
 			}
 
@@ -225,11 +228,13 @@ static int interface_exists(const char *ifname)
 static void scan_mwctl_sensors(json_object *sensors_array)
 {
 	const char *interfaces[] = {"ra0", "rai0", "rax0", NULL};
+	const char *phy[] = {"phy0", "phy1", "phy2", NULL};
 	char output[4096];
 	int i;
 
 	for (i = 0; interfaces[i] != NULL; i++) {
 		const char *ifname = interfaces[i];
+		const char *phyname = phy[i];
 		FILE *fp;
 		int found_temp = 0;
 		int temp_value = 0;
@@ -265,7 +270,7 @@ static void scan_mwctl_sensors(json_object *sensors_array)
 
 		if (found_temp) {
 			char name[256];
-			snprintf(name, sizeof(name), "wifi_%s", ifname);
+			snprintf(name, sizeof(name), "wifi_radio_%s", phyname);
 
 			json_object *sensor = json_object_new_object();
 			json_object_object_add(sensor, "name", json_object_new_string(name));
@@ -305,7 +310,7 @@ static void scan_wlctl_sensors(json_object *sensors_array)
 			/* Output is typically just a number or "Temperature: <value>" */
 			char *endptr;
 			long val = strtol(output, &endptr, 10);
-			if (endptr != output && val > 0 && val <= INT_MAX) {
+			if (endptr != output && val >= 0 && val <= INT_MAX) {
 				temp_value = (int)val;
 				found_temp = 1;
 			}
@@ -315,7 +320,7 @@ static void scan_wlctl_sensors(json_object *sensors_array)
 
 		if (found_temp) {
 			char name[256];
-			snprintf(name, sizeof(name), "wifi_%s", ifname);
+			snprintf(name, sizeof(name), "wifi_radio_%s", ifname);
 
 			json_object *sensor = json_object_new_object();
 			json_object_object_add(sensor, "name", json_object_new_string(name));
