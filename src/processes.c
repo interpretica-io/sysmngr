@@ -176,7 +176,7 @@ static unsigned int get_cpu_usage(void)
 	jiffy_counts_t cur_jif = {0};
 
 	get_jif_val(&prev_jif);
-	usleep(100000);
+	usleep(250000);
 	get_jif_val(&cur_jif);
 
 	return get_cpu_load(&prev_jif, &cur_jif);
