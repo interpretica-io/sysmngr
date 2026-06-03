@@ -628,6 +628,7 @@ static int operate_DeviceInfoFirmwareImage_Download(char *refparam, struct dmctx
 {
 	char obj_path[256] = {0};
 	struct fw_download_data dw_data;
+	bool activate = false;
 
 	memset(&dw_data, 0, sizeof(struct fw_download_data));
 
@@ -655,6 +656,8 @@ static int operate_DeviceInfoFirmwareImage_Download(char *refparam, struct dmctx
 	if (DM_STRLEN(dw_data.auto_activate) == 0)
 		dw_data.auto_activate = dmstrdup("0");
 
+	string_to_bool(dw_data.auto_activate, &activate);
+
 	dw_data.username = dmjson_get_value((json_object *)value, 1, "Username");
 	dw_data.password = dmjson_get_value((json_object *)value, 1, "Password");
 	dw_data.file_size = dmjson_get_value((json_object *)value, 1, "FileSize");
@@ -672,6 +675,10 @@ static int operate_DeviceInfoFirmwareImage_Download(char *refparam, struct dmctx
 	int res = bbf_fw_image_download(ctx->ubus_ctx, &dw_data);
 	if (res != 0) {
 		bbfdm_set_fault_message(ctx, "Firmware validation failed");
+	}
+
+	if (activate == false && res == 0) {
+		sleep(5); // Allow new firmware's FS work
 	}
 
 	return res ? USP_FAULT_COMMAND_FAILURE : 0;
