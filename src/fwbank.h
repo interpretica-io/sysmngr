@@ -23,6 +23,7 @@ void sysmngr_fwbank_refresh_global_dump(void);
 int sysmngr_register_fwbank(struct ubus_context *ubus_ctx);
 int sysmngr_unregister_fwbank(struct ubus_context *ubus_ctx);
 
+int fill_fwbank_dump(void);
 int sysmngr_init_fwbank_dump(struct ubus_context *ubus_ctx);
 int sysmngr_clean_fwbank_dump(struct ubus_context *ubus_ctx);
 

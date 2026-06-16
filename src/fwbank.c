@@ -266,6 +266,38 @@ static int validate_global_fwbank_dump(struct blob_buf *fwbank_dump_bb)
 	return valid;
 }
 
+static int apply_fwbank_buffer(const char *buffer)
+{
+	struct blob_buf temp_buf = {0};
+
+	memset(&temp_buf, 0, sizeof(struct blob_buf));
+	blob_buf_init(&temp_buf, 0);
+
+	if (!blobmsg_add_json_from_string(&temp_buf, buffer)) {
+		BBFDM_ERR("Invalid JSON format in buffer");
+		blob_buf_free(&temp_buf);
+		return -1;
+	}
+
+	int res = validate_global_fwbank_dump(&temp_buf);
+	if (res) {
+		BBFDM_ERR("Failed to validate 'fwbank' output");
+		blob_buf_free(&temp_buf);
+		return -1;
+	}
+
+	free_global_fwbank_dump(&g_fwbank_dump.output);
+
+	memset(&g_fwbank_dump.output, 0, sizeof(struct blob_buf));
+	blob_buf_init(&g_fwbank_dump.output, 0);
+
+	blobmsg_add_blob(&g_fwbank_dump.output, blob_data(temp_buf.head));
+
+	blob_buf_free(&temp_buf);
+
+	return 0;
+}
+
 static void fwbank_dump_finish_callback(struct ubus_context *ctx, struct ubus_request_data *req, int *pipe_fds, uint32_t bank_id)
 {
 	BBFDM_DEBUG("Task finished Line=%d && func=%s", __LINE__, __func__);
@@ -290,36 +322,8 @@ static void fwbank_dump_finish_callback(struct ubus_context *ctx, struct ubus_re
 		goto retry;
 	}
 
-	// Use a temporary blob_buf for validation
-	struct blob_buf temp_buf = {0};
-
-	memset(&temp_buf, 0, sizeof(struct blob_buf));
-	blob_buf_init(&temp_buf, 0);
-
-	if (!blobmsg_add_json_from_string(&temp_buf, buffer)) {
-	    BBFDM_ERR("Invalid JSON format in buffer");
-	    blob_buf_free(&temp_buf);
-	    goto retry;
-	}
-
-	int res = validate_global_fwbank_dump(&temp_buf);
-	if (res) {
-		BBFDM_ERR("Failed to validate 'fwbank' output");
-		blob_buf_free(&temp_buf);
+	if (apply_fwbank_buffer(buffer))
 		goto retry;
-	}
-
-	free_global_fwbank_dump(&g_fwbank_dump.output);
-
-	// Init g_fwbank_dump.output
-	memset(&g_fwbank_dump.output, 0, sizeof(struct blob_buf));
-	blob_buf_init(&g_fwbank_dump.output, 0);
-
-	// Move validated JSON from temp_buf to g_fwbank_dump.output
-	blobmsg_add_blob(&g_fwbank_dump.output, blob_data(temp_buf.head));
-
-	// Free the temporary buffer
-	blob_buf_free(&temp_buf);
 
 	return;
 
@@ -348,6 +352,52 @@ static int init_global_fwbank_dump(void)
 
 	BBFDM_DEBUG("fwbank dump blob initialized successfully");
 	return 0;
+}
+
+int fill_fwbank_dump(void)
+{
+	char *line = NULL;
+	char buffer[1024] = {0}, cmd[120] = {0};
+	ssize_t nread;
+	size_t len = 0;
+	int offset = 0;
+
+	if (!file_exists(FWBANK_FILE_PATH)) {
+		BBFDM_ERR("The fwbank file (%s) is missing", FWBANK_FILE_PATH);
+		return -1;
+	}
+
+	snprintf(cmd, sizeof(cmd), "timeout 120 %s", FWBANK_DUMP_CMD);
+	FILE *pipe = popen(cmd, "r"); // flawfinder: ignore
+	if (pipe == NULL) {
+		BBFDM_ERR("Failed to read firmware details");
+		return -1;
+	}
+
+	while ((nread = getline(&line, &len, pipe)) != -1) {
+		if (nread > 0 && line[nread - 1] == '\n')
+			line[nread - 1] = '\0'; // Remove trailing newline
+
+		int left = sizeof(buffer) - offset;
+		int write = snprintf(buffer + offset, left, "%s", line);
+
+		if (write < 0 || write >= left) {
+			BBFDM_ERR("fwbank output truncated at %d bytes", offset);
+			break;
+		}
+
+		offset += write;
+	}
+
+	free(line);
+	pclose(pipe);
+
+	if (strlen(buffer) == 0 || strcmp(buffer, "Terminated") == 0) {
+		BBFDM_ERR("Failed to read from pipe or timedout");
+		return -1;
+	}
+
+	return apply_fwbank_buffer(buffer);
 }
 
 static void fwbank_listen_timeout(struct uloop_timeout *timeout)

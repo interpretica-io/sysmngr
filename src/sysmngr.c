@@ -114,7 +114,8 @@ int main(int argc, char **argv)
 #endif
 
 #if defined(SYSMNGR_FWBANK_UBUS_SUPPORT) || defined(SYSMNGR_FIRMWARE_IMAGE)
-	sysmngr_init_fwbank_dump(bbfdm_ctx.ubus_ctx);
+	/* This is needed be filled before datamodel load for reference db */
+	fill_fwbank_dump();
 #endif
 
 #ifdef SYSMNGR_PROCESS_STATUS
@@ -144,6 +145,13 @@ int main(int argc, char **argv)
 
 	if (ubus_register_event_handler(bbfdm_ctx.ubus_ctx, &sysupgrade_ev, "sysupgrade"))
 		goto out;
+#endif
+
+#if defined(SYSMNGR_FWBANK_UBUS_SUPPORT) || defined(SYSMNGR_FIRMWARE_IMAGE)
+	/* Arm the async fetch: sets g_fwbank_dump.ctx and tm.cb for the retry
+	 * timer and sysupgrade-triggered refresh, and refreshes the dump even
+	 * when the synchronous pre-load above already succeeded. */
+	sysmngr_init_fwbank_dump(bbfdm_ctx.ubus_ctx);
 #endif
 
 	uloop_run();
