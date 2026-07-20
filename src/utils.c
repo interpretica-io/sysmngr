@@ -82,16 +82,45 @@ bool validate_checksum_value(const char *file_path, const char *checksum_algorit
 	return true;
 }
 
-bool validate_server_response_code(const char *url, int response_code)
+bool validate_server_response_code(const char *url, long response_code)
 {
-	if ((strncmp(url, HTTP_URI, strlen(HTTP_URI)) == 0 && response_code != 200) ||
-		(strncmp(url, FTP_URI, strlen(FTP_URI)) == 0 && response_code != 226) ||
-		(strncmp(url, FILE_URI, strlen(FILE_URI)) == 0 && response_code != 0) ||
-		(strncmp(url, HTTP_URI, strlen(HTTP_URI)) && strncmp(url, FTP_URI, strlen(FTP_URI)) && strncmp(url, FILE_URI, strlen(FILE_URI)))) {
+	if (!url)
 		return false;
+
+	bool is_http = (strncmp(url, HTTP_URI, strlen(HTTP_URI)) == 0);
+	bool is_ftp = (strncmp(url, FTP_URI, strlen(FTP_URI)) == 0);
+	bool is_local = (strncmp(url, FILE_URI, strlen(FILE_URI)) == 0);
+
+	if (is_http) {
+		switch (response_code) {
+		case 200:
+		case 201:
+		case 204:
+			return true;
+		default:
+			return false;
+		}
 	}
 
-	return true;
+	if (is_ftp) {
+		switch (response_code) {
+		case 226:
+			return true;
+		default:
+			return false;
+		}
+	}
+
+	if (is_local) {
+		switch (response_code) {
+		case 0:
+			return true;
+		default:
+			return false;
+		}
+	}
+
+	return false;
 }
 
 bool validate_file_system_size(const char *file_size)
