@@ -19,6 +19,10 @@
 #include "fw_images.h"
 #endif
 
+#ifdef SYSMNGR_FIRMWARE_SECURITY
+#include "firmware_security.h"
+#endif
+
 #ifdef SYSMNGR_MEMORY_STATUS
 #include "memory.h"
 #endif
@@ -297,6 +301,10 @@ DMOBJ tDeviceInfoObj[] = {
 
 #ifdef SYSMNGR_TEMPERATURE_STATUS
 {"TemperatureStatus", &DMREAD, NULL, NULL, NULL, NULL, NULL, NULL, tDeviceInfoTemperatureStatusObj, tDeviceInfoTemperatureStatusParams, NULL, BBFDM_BOTH},
+#endif
+
+#ifdef SYSMNGR_FIRMWARE_SECURITY
+{CUSTOM_PREFIX"FirmwareSecurity", &DMREAD, NULL, NULL, NULL, NULL, NULL, NULL, NULL, tDeviceInfoFirmwareSecurityParams, NULL, BBFDM_BOTH},
 #endif
 
 #ifdef SYSMNGR_VENDOR_EXTENSIONS

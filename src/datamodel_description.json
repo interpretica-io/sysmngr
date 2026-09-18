@@ -126,6 +126,28 @@
 					}
 				}
 			},
+			"Device.DeviceInfo.{BBF_VENDOR_PREFIX}FirmwareSecurity.": {
+				"type": "object",
+				"protocols": [
+					"cwmp",
+					"usp"
+				],
+				"description": "Object controlling the authenticity of firmware entering the device.",
+				"access": false,
+				"array": false,
+				"Certificate": {
+					"type": "string",
+					"read": true,
+					"write": true,
+					"protocols": [
+						"cwmp",
+						"usp"
+					],
+					"description": "The Device.Security.Certificate.{i}. the firmware signer chain is verified against. An empty value means signed firmware is not enforced; binding a certificate enforces it, re-pointing it rotates the anchor.",
+					"datatype": "string",
+					"list": false
+				}
+			},
 			"Device.DeviceInfo.{BBF_VENDOR_PREFIX}FileDescriptors.": {
 				"type": "object",
 				"protocols": [

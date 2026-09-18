@@ -152,7 +152,7 @@ static bool fwbank_set_bootbank(const char *bank_id)
 	return sysmngr_fwbank_set_bootbank((uint32_t)DM_STRTOUL(bank_id));
 }
 
-static bool fwbank_upgrade(const char *fw_path, struct fw_download_data *dw_data)
+static bool fwbank_upgrade(const char *fw_path, struct fw_download_data *dw_data, char *fault_msg, size_t fault_msg_len)
 {
 	json_object *jp_in = NULL;
 	json_object *json_obj = NULL;
@@ -190,6 +190,14 @@ static bool fwbank_upgrade(const char *fw_path, struct fw_download_data *dw_data
 	if (json_obj) {
 		char *result = dmjson_get_value(json_obj, 1, "result");
 		res = (DM_LSTRCMP(result, "ok") == 0) ? true : false;
+
+		// fwbank reports why it refused the image, if it knows
+		if (!res) {
+			char *reason = dmjson_get_value(json_obj, 1, "reason");
+
+			if (DM_STRLEN(reason))
+				snprintf(fault_msg, fault_msg_len, "%s", reason);
+		}
 	}
 
 	if (json_obj != NULL)
@@ -271,13 +279,12 @@ static void dmubus_receive_sysupgrade(struct ubus_context *ctx, struct ubus_even
 	return;
 }
 
-static int bbf_fw_image_download(struct ubus_context *ctx, struct fw_download_data *dw_data)
+static int bbf_fw_image_download(struct ubus_context *ctx, struct fw_download_data *dw_data, char *fault_msg, size_t fault_msg_len)
 {
 	char fw_image_path[256] = {0};
 	json_object *json_obj = NULL;
 	bool activate = false, valid = false;
 	int res = 0;
-	char fault_msg[128] = {0};
 	time_t complete_time = 0;
 	time_t start_time = time(NULL);
 	char *active_bank_id = NULL;
@@ -286,7 +293,7 @@ static int bbf_fw_image_download(struct ubus_context *ctx, struct fw_download_da
 	active_bank_id = get_fwbank_bank_id("active");
 	if (DM_STRCMP(dw_data->bank_id, active_bank_id) == 0 ) {
 		res = -1;
-		snprintf(fault_msg, sizeof(fault_msg), "Trying to download in active bank %s", active_bank_id);
+		snprintf(fault_msg, fault_msg_len, "Trying to download in active bank %s", active_bank_id);
 		goto end;
 	}
 
@@ -295,13 +302,13 @@ static int bbf_fw_image_download(struct ubus_context *ctx, struct fw_download_da
 	// Check the file system size if there is sufficient space for downloading the firmware image
 	if (!validate_file_system_size(dw_data->file_size)) {
 		res = -1;
-		snprintf(fault_msg, sizeof(fault_msg), "Available memory space is lower than required for downloading");
+		snprintf(fault_msg, fault_msg_len, "Available memory space is lower than required for downloading");
 		goto end;
 	}
 
 	res = mkstemp(fw_image_path);
 	if (res == -1) {
-		snprintf(fault_msg, sizeof(fault_msg), "Operation failed due to some internal failure");
+		snprintf(fault_msg, fault_msg_len, "Operation failed due to some internal failure");
 		goto end;
 	} else {
 		close(res); // close the fd, as only filename required
@@ -314,7 +321,7 @@ static int bbf_fw_image_download(struct ubus_context *ctx, struct fw_download_da
 
 	// Check if the download operation was successful
 	if (!validate_server_response_code(dw_data->url, res_code)) {
-		snprintf(fault_msg, sizeof(fault_msg), "Download operation is failed, fault code (%ld)", res_code);
+		snprintf(fault_msg, fault_msg_len, "Download operation is failed, fault code (%ld)", res_code);
 		res = -1;
 		goto end;
 	}
@@ -322,14 +329,14 @@ static int bbf_fw_image_download(struct ubus_context *ctx, struct fw_download_da
 	// Validate the CheckSum value according to its algorithm
 	if (!validate_checksum_value(fw_image_path, dw_data->checksum_algorithm, dw_data->checksum)) {
 		res = -1;
-		snprintf(fault_msg, sizeof(fault_msg), "Checksum of the file is not matched with the specified value");
+		snprintf(fault_msg, fault_msg_len, "Checksum of the file is not matched with the specified value");
 		goto end;
 	}
 
 	dmubus_call_blocking("system", "validate_firmware_image", UBUS_ARGS{{"path", fw_image_path, String}}, 1, &json_obj);
 	if (json_obj == NULL) {
 		res = -1;
-		snprintf(fault_msg, sizeof(fault_msg), "Failed in validation of the file");
+		snprintf(fault_msg, fault_msg_len, "Failed in validation of the file");
 		goto end;
 	}
 
@@ -341,15 +348,16 @@ static int bbf_fw_image_download(struct ubus_context *ctx, struct fw_download_da
 	json_obj = NULL;
 
 	if (valid == false) {
-		snprintf(fault_msg, sizeof(fault_msg), "File is not a valid firmware image");
+		snprintf(fault_msg, fault_msg_len, "File is not a valid firmware image");
 		res = -1;
 		goto end;
 	}
 
 	// Apply Firmware Image
-	if (!fwbank_upgrade(fw_image_path, dw_data)) {
+	if (!fwbank_upgrade(fw_image_path, dw_data, fault_msg, fault_msg_len)) {
 		res = 1;
-		snprintf(fault_msg, sizeof(fault_msg), "Internal error occurred when applying the firmware");
+		if (DM_STRLEN(fault_msg) == 0)
+			snprintf(fault_msg, fault_msg_len, "Internal error occurred when applying the firmware");
 		goto end;
 	}
 
@@ -361,7 +369,7 @@ static int bbf_fw_image_download(struct ubus_context *ctx, struct fw_download_da
 	dmubus_wait_for_event("sysupgrade", 120, &ev_data, dmubus_receive_sysupgrade, NULL);
 	if (ev_data.status == false) {
 		res = 1;
-		snprintf(fault_msg, sizeof(fault_msg), "Failed to apply the downloaded image file");
+		snprintf(fault_msg, fault_msg_len, "Failed to apply the downloaded image file");
 		goto end;
 	}
 
@@ -672,9 +680,11 @@ static int operate_DeviceInfoFirmwareImage_Download(char *refparam, struct dmctx
 	dw_data.bank_id = get_fwbank_option_value(data, "id");
 	dw_data.obj_path = dmstrdup(obj_path);
 
-	int res = bbf_fw_image_download(ctx->ubus_ctx, &dw_data);
+	char fault_msg[128] = {0};
+
+	int res = bbf_fw_image_download(ctx->ubus_ctx, &dw_data, fault_msg, sizeof(fault_msg));
 	if (res != 0) {
-		bbfdm_set_fault_message(ctx, "Firmware validation failed");
+		bbfdm_set_fault_message(ctx, "%s", DM_STRLEN(fault_msg) ? fault_msg : "Firmware validation failed");
 	}
 
 	if (activate == false && res == 0) {
