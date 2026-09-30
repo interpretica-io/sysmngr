@@ -387,49 +387,36 @@ static int get_DeviceInfoMemoryStatusMemoryMonitor_VendorLogFileRef(char *refpar
 
 static int get_DeviceInfoMemoryStatusMemoryMonitor_FilePath(char *refparam, struct dmctx *ctx, void *data, char *instance, char **value)
 {
-	*value = dmuci_get_option_value_fallback_def("sysmngr", "memory", "file_path", DEFAULT_CRITICAL_MEMORY_LOG_PATH);
+	char *file_path = dmuci_get_option_value_fallback_def("sysmngr", "memory", "file_path", DEFAULT_CRITICAL_MEMORY_LOG_PATH);
+
+	// BBF expects a file URI
+	dmasprintf(value, "file://%s", file_path);
 	return 0;
 }
 
 static int set_DeviceInfoMemoryStatusMemoryMonitor_FilePath(char *refparam, struct dmctx *ctx, void *data, char *instance, char *value, int action)
 {
-	char *file_path = dmuci_get_option_value_fallback_def("sysmngr", "memory", "file_path", DEFAULT_CRITICAL_MEMORY_LOG_PATH);
+	// Accept the file:// URI returned by the getter
+	char *path = (strncmp(value, "file://", 7) == 0) ? value + 7 : value;
 
 	switch (action)	{
 		case VALUECHECK:
 			if (bbfdm_validate_string(ctx, value, -1, -1, NULL, NULL))
 				return FAULT_9007;
 
-			// Restriction: The path in `value` must either:
+			// Restriction: The path must either:
 			// - Start with "/var/log" for non-persistent logs, or
 			// - Start with "/log/" for persistent logs.
 			// Additionally, the path should not contain any '..' sequences
 			// to prevent directory traversal or invalid file paths.
-			if (!((strncmp(value, "/var/log", 8) == 0 || strncmp(value, "/log/", 5) == 0) && !strstr(value, ".."))) {
+			if (!((strncmp(path, "/var/log", 8) == 0 || strncmp(path, "/log/", 5) == 0) && !strstr(path, ".."))) {
 				bbfdm_set_fault_message(ctx, "");
 				return FAULT_9007;
 			}
 
 			break;
 		case VALUESET:
-			if (file_exists(file_path)) {
-				struct uci_section *dmmap_sec = NULL;
-				char file_uri[512] = {0};
-
-				if (rename(file_path, value) != 0) {
-					bbfdm_set_fault_message(ctx, "Can't rename file from '%s' -> '%s'", file_path, value);
-					return FAULT_9007;
-				}
-
-				// Update VendorLogFile dmmap section
-				snprintf(file_uri, sizeof(file_uri), "file://%s", file_path);
-				dmmap_sec = get_dup_section_in_dmmap_opt("dmmap", "vendorlog", "log_file", file_uri);
-
-				snprintf(file_uri, sizeof(file_uri), "file://%s", value);
-				dmuci_set_value_by_section(dmmap_sec, "log_file", file_uri);
-			}
-
-			dmuci_set_value("sysmngr", "memory", "file_path", value);
+			dmuci_set_value("sysmngr", "memory", "file_path", path);
 			break;
 	}
 	return 0;
