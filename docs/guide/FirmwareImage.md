@@ -1,148 +1,272 @@
-# Design For Dual FirmwareImage Download and Activation
+# Firmware Image Handling
 
-According to the TR181 data model, dual boot bank is represented by `Device.DeviceInfo.FirmwareImage.` multi-instance object
+This document describes how firmware images are managed through the TR-181 data model on a
+dual-bank device, over USP (TR-369) and CWMP (TR-069), and what happens to the device
+configuration across a firmware upgrade.
 
-```
-Device.DeviceInfo.FirmwareImage.{i}.Alias
-Device.DeviceInfo.FirmwareImage.{i}.Available
-Device.DeviceInfo.FirmwareImage.{i}.BootFailureLog
-Device.DeviceInfo.FirmwareImage.{i}.Name
-Device.DeviceInfo.FirmwareImage.{i}.Status
-Device.DeviceInfo.FirmwareImage.{i}.Version
-```
+Signature verification of firmware images is described in [FirmwareSigning.md](FirmwareSigning.md).
 
-This object also provides two operate commands to manage the firmware image using USP(TR-369)
+## 1. Data model
 
-1. Download() operate command is basically used for download a new firmware image and apply it
+A dual-bank device has two `Device.DeviceInfo.FirmwareImage.{i}.` instances, one per bank. One
+bank runs the current firmware, the other receives the new firmware.
+
+| Parameter | Access | Protocol | Description |
+|---|---|---|---|
+| `Device.DeviceInfo.ActiveFirmwareImage` | R | CWMP, USP | Image the device is currently running |
+| `Device.DeviceInfo.BootFirmwareImage` | W | CWMP, USP | Image the device boots next time |
+| `Device.DeviceInfo.FirmwareImageNumberOfEntries` | R | CWMP, USP | Number of images (2) |
+| `Device.DeviceInfo.MaxNumberOfActivateTimeWindows` | R | USP | Maximum TimeWindows in `Device.DeviceInfo.FirmwareImage.{i}.Activate()` (5) |
+| `FirmwareImage.{i}.Name` | R | CWMP, USP | Firmware name |
+| `FirmwareImage.{i}.Version` | R | CWMP, USP | Software version of the image |
+| `FirmwareImage.{i}.Available` | W | CWMP, USP | Whether the image may be booted |
+| `FirmwareImage.{i}.Status` | R | CWMP, USP | Image status, see [section 2](#2-status) |
+| `Device.DeviceInfo.FirmwareImage.{i}.Download()` | command | USP | Download and install an image |
+| `Device.DeviceInfo.FirmwareImage.{i}.Activate()` | command | USP | Activate an image, now or in a TimeWindow |
+| `Device.DeviceInfo.X_IOWRT_EU_FirmwareSecurity.Certificate` | W | CWMP, USP | Certificate that signed images must chain to, see [Signed firmware](#signed-firmware) |
+
+CWMP uses the `Download` and `ScheduleDownload` RPCs instead of the two commands (see
+[section 6](#6-cwmp)).
+
+### Vendor extensions
+
+When vendor extensions are enabled, `Device.DeviceInfo.FirmwareImage.{i}.Download()` and `Device.DeviceInfo.FirmwareImage.{i}.Activate()` take three extra input
+arguments that decide what happens to the configuration (see
+[section 5](#5-configuration-over-an-upgrade)). The prefix is configurable at build time;
+`X_IOWRT_EU_` is used in this document.
+
+| Argument | Type | Default | Meaning |
+|---|---|---|---|
+| `X_IOWRT_EU_KeepConfig` | boolean | `true` | Keep the device configuration |
+| `X_IOWRT_EU_ConfigScope` | `All` \| `UserOnly` | `All` | Which configuration is kept |
+| `X_IOWRT_EU_KeepOpConf` | boolean | `true` | Keep the operator configuration (opconf) |
+
+## 2. Status
+
+| Status | Meaning |
+|---|---|
+| `Active` | The image the device is running |
+| `Downloading` | A new image is being installed into this bank |
+| `Available` | The image is installed and can be activated |
+| `InstallationFailed` | Installing the image failed |
+| `ActivationFailed` | Selecting the image for boot failed |
+
+After a reboot the status starts again from `Active` for the running image and `Available` for
+the other one.
+
+## 3. Device.DeviceInfo.FirmwareImage.{i}.Download()
+
 ```
 Device.DeviceInfo.FirmwareImage.{i}.Download()
-Device.DeviceInfo.FirmwareImage.{i}.Download() input:AutoActivate
-Device.DeviceInfo.FirmwareImage.{i}.Download() input:CheckSum
-Device.DeviceInfo.FirmwareImage.{i}.Download() input:CheckSumAlgorithm
-Device.DeviceInfo.FirmwareImage.{i}.Download() input:CommandKey
-Device.DeviceInfo.FirmwareImage.{i}.Download() input:FileSize
-Device.DeviceInfo.FirmwareImage.{i}.Download() input:Password
-Device.DeviceInfo.FirmwareImage.{i}.Download() input:URL
-Device.DeviceInfo.FirmwareImage.{i}.Download() input:Username
-Device.DeviceInfo.FirmwareImage.{i}.Download() input:X_IOWRT_EU_KeepConfig
+  URL
+  AutoActivate
+  Username
+  Password
+  FileSize
+  CheckSumAlgorithm
+  CheckSum
+  X_IOWRT_EU_KeepConfig
+  X_IOWRT_EU_ConfigScope
+  X_IOWRT_EU_KeepOpConf
 ```
 
-> Note: `X_IOWRT_EU_KeepConfig` is a vendor extension and provide additional functionality, its not a mandatory parameter and only visible if vendor extension enabled.
+`Device.DeviceInfo.FirmwareImage.{i}.Download()` installs a new image into instance `{i}`. `{i}` must be the image that is not
+running; a download into the active image is refused.
 
+The device:
 
-2. Activate() operate command to activate the downloaded firmware or switch to other available bank
+1. Checks that there is enough space for `FileSize`, if given.
+2. Downloads the file from `URL` (HTTP, HTTPS, FTP or `file://`).
+3. Verifies `CheckSum` with `CheckSumAlgorithm` (SHA-1, SHA-224, SHA-256, SHA-384, SHA-512), if
+   given.
+4. Checks that the file is a valid firmware image for the device, and verifies its signature when
+   signing is enforced (see [Signed firmware](#signed-firmware)).
+5. Installs the image and prepares the configuration for the new firmware, according to the
+   KeepConfig, ConfigScope and KeepOpConf arguments.
+6. If `AutoActivate` is `true`, selects the new image for boot and reboots. If `AutoActivate` is
+   `false` or not given, the image stays `Available` until it is activated.
+
+The result is reported in `Device.LocalAgent.TransferComplete!`: `FaultCode` 0 on success,
+7000 on failure, with the reason in `FaultString`.
+
+After a reboot into the new image, `Device.DeviceInfo.Reboots.Reboot.{i}.FirmwareUpdated` and the
+`FirmwareUpdated` argument of `Device.Boot!` are `true`.
+
+Example:
+
+```text
+# do Device.DeviceInfo.FirmwareImage.2.Download() URL="https://fw.example.com/image.itb" AutoActivate=true X_IOWRT_EU_ConfigScope=UserOnly
+```
+
+### Signed firmware
+
+When `Device.DeviceInfo.X_IOWRT_EU_FirmwareSecurity.Certificate` references a certificate, the
+device only installs images signed by a signer that chains to it. An unsigned image, or one
+with a signature that does not verify, is refused before anything is installed; the running
+firmware is not touched, and `TransferComplete!` reports
+`Firmware signature verification failed`. When the parameter is empty, any valid image is
+installed.
+
+The same check applies to firmware installed over CWMP. It covers firmware installed through the
+data model only, not an upgrade done from a shell on the device. See
+[FirmwareSigning.md](FirmwareSigning.md) for:
+
+- the signed image format ([The signed image](FirmwareSigning.md#the-signed-image))
+- creating the signing keys and signing images
+  ([1. Create the signing material](FirmwareSigning.md#1-create-the-signing-material),
+  [2. Produce signed firmware](FirmwareSigning.md#2-produce-signed-firmware))
+- turning enforcement on, rotating the certificate and turning it off
+  ([3. Deployment scenarios](FirmwareSigning.md#3-deployment-scenarios))
+- why an image is refused ([5. Troubleshooting](FirmwareSigning.md#5-troubleshooting))
+
+## 4. Device.DeviceInfo.FirmwareImage.{i}.Activate()
 
 ```
 Device.DeviceInfo.FirmwareImage.{i}.Activate()
-Device.DeviceInfo.FirmwareImage.{i}.Activate() input:TimeWindow.{i}.End
-Device.DeviceInfo.FirmwareImage.{i}.Activate() input:TimeWindow.{i}.MaxRetries
-Device.DeviceInfo.FirmwareImage.{i}.Activate() input:TimeWindow.{i}.Mode
-Device.DeviceInfo.FirmwareImage.{i}.Activate() input:TimeWindow.{i}.Start
-Device.DeviceInfo.FirmwareImage.{i}.Activate() input:TimeWindow.{i}.UserMessage
-Device.DeviceInfo.FirmwareImage.{i}.Activate() input:X_IOWRT_EU_KeepConfig
+  TimeWindow.{i}.Start
+  TimeWindow.{i}.End
+  TimeWindow.{i}.Mode
+  TimeWindow.{i}.UserMessage
+  TimeWindow.{i}.MaxRetries
+  X_IOWRT_EU_KeepConfig
+  X_IOWRT_EU_ConfigScope
+  X_IOWRT_EU_KeepOpConf
 ```
 
-> Note: `X_IOWRT_EU_KeepConfig` is a vendor extension and provide additional functionality, its not a mandatory parameter and only visible if vendor extension enabled.
+`Device.DeviceInfo.FirmwareImage.{i}.Activate()` makes `{i}` the boot image, copies the configuration to it according to the keep
+arguments, and reboots the device.
 
-Apart from these it also has `Device.DeviceInfo.MaxNumberOfActivateTimeWindows` which defines the maximum available timewindows for `Activate()` operate command.
+### Without TimeWindow
 
-Here, TR-181 definition for parameters and operate commands works well for most of the tree, except the Vendor extension functionality and TimeWindow management, which is cpe dependent.
+The image is activated immediately.
 
-## Vendor extensions
+### With TimeWindow
 
-With Firmware management, one unaddressed topic is which is very critical for actual deployment is, "What to do with (user/operate) config changes done on the current firmware?"
+Up to 5 TimeWindows can be given. `Start` and `End` are offsets in seconds from the moment the
+command is called. Rules:
 
-To give operate/user more flexibility to make that decision, we provide datamodel Vendor extensions to decide at the time of firmware Download/Activate, with below design
+- `End` and `Mode` are mandatory when `Start` is given.
+- `Start` must not be greater than `End`.
+- Windows must not overlap: a window must not start before the previous one ends.
+- `Start` has a resolution of one minute, and is at least 60 seconds.
 
+| Mode | Behaviour |
+|---|---|
+| `AnyTime` | Activate at the start of the window |
+| `Immediately` | Activate at the start of the window |
+| `WhenIdle` | Activate when the device is idle, checked every 5 minutes until the window ends. In the last window, activate at the end of the window even if the device never became idle |
+| `ConfirmationNeeded` | Not supported |
 
-1. In Download() operate command,
-  a. if AutoActivate=true, then only use the provided X_IOWRT_EU_KeepConfig value, in case of KeepConfig not provided use default keep_config=1
-  b. if AutoActivate=false or not provided then ignore X_IOWRT_EU_KeepConfig value, in this case download will be done without keeping config
-2. In Activate() operate command
-  a. Copy the current config to the new bank, if X_IOWRT_EU_KeepConfig is provided and true
-  b. If X_IOWRT_EU_KeepConfig not provided then use "1" as default keep config value
-3. Bank switch using DeviceInfo.BootFirmwareImage
-  a. In case of boot back switch using BootFirmwareImage, config will not be copied
+What "idle" means depends on the deployment. It is decided by the script
+`/usr/share/bbfdm/scripts/bbf_check_idle.sh`, which reports idle with exit status 0. The default
+script always reports idle; a deployment can replace it, for example with a customer config
+package.
 
-## Activate command handling
+To make sure the image is activated in the end, finish with a window in `AnyTime` or
+`Immediately` mode, or with a `WhenIdle` window as the last one.
 
-The Activate() command is an operation to activate the firmware image immediately or schedule it in another time using TimeWindow.
+Example with three windows:
 
-In datamodel the TimeWindow is handled by using crontab.
+```text
+# do Device.DeviceInfo.FirmwareImage.2.Activate() TimeWindow.1.Start=1800 TimeWindow.1.End=3600 TimeWindow.1.Mode=WhenIdle TimeWindow.2.Start=5400 TimeWindow.2.End=9000 TimeWindow.2.Mode=WhenIdle TimeWindow.3.Start=86400 TimeWindow.3.End=172800 TimeWindow.3.Mode=Immediately
+```
 
-Below is an example of an 'Activate()' command call with three TimeWindow instances. As a result, three jobs are created according to the defined TimeWindow.{i}.Start:
+### BootFirmwareImage
 
-```bash
-root@iopsys-44d43771aff0:~# ubus call bbfdm operate '{"path":"Device.DeviceInfo.FirmwareImage.2.", "action":"Activate()", "input":{"TimeWindow.1
-.Start":"1800", "TimeWindow.1.End":"3600", "TimeWindow.1.Mode":"WhenIdle", "TimeWindow.2.Start":"5400", "TimeWindow.2.End":"9000", "TimeWindow
-.2.Mode":"WhenIdle", "TimeWindow.3.Start":"86400", "TimeWindow.3.End":"172800", "TimeWindow.3.Mode":"Immediately"}}'
-{
-	"Results": [
-		{
-			"path": "Device.DeviceInfo.FirmwareImage.2.Activate()",
-			"result": [
-				{
-					
-				}
-			]
-		}
-	]
+Setting `Device.DeviceInfo.BootFirmwareImage` to an image selects it for the next boot. It does
+not reboot the device and does not copy the configuration again: the new image starts with the
+configuration prepared when it was downloaded.
+
+An image with `Available` set to `false` cannot be selected. `Available` cannot be set to
+`false` on the active image or on the boot image.
+
+## 5. Configuration over an upgrade
+
+### 5.1 Settings
+
+| Setting | Meaning |
+|---|---|
+| KeepConfig | `true`: keep the configuration, as selected by ConfigScope. `false`: start the new firmware with its default configuration |
+| ConfigScope | `All`: keep the complete configuration. `UserOnly`: keep only the settings the user changed |
+| KeepOpConf | `true`: keep the operator configuration (`opconf.json`). `false`: remove it |
+
+With `UserOnly`, the new firmware starts from its own defaults, applies the operator
+configuration again, and then puts the user settings back on top. This lets an operator change
+take effect with the new firmware while keeping what the user configured.
+
+The user settings kept with `UserOnly` are:
+
+- the user account password
+- LAN and WAN settings, including PPPoE credentials
+- Wi-Fi access points and repeater settings
+- firewall port forwards
+- UPnP
+- VoIP accounts
+- LEDs
+- CWMP and USP management settings and certificates
+- schedules and parental control
+
+With KeepConfig `false`, the CWMP/USP management settings and certificates are still kept, so the
+device can reach its ACS or controller after the upgrade.
+
+| KeepConfig | ConfigScope | New firmware starts with |
+|---|---|---|
+| `true` | `All` | The complete configuration of the old firmware |
+| `true` | `UserOnly` | Firmware defaults + operator configuration + user settings |
+| `false` | - | Firmware defaults + operator configuration + management settings |
+
+KeepOpConf only matters when the new firmware does not include its own operator configuration.
+When it does, that one is used.
+
+`UserOnly`, and keeping the management settings with KeepConfig `false`, require opconf on the
+device. Without opconf, `All` is used, and KeepConfig `false` keeps nothing.
+
+### 5.2 When the configuration is taken
+
+The configuration is prepared when the image is installed by `Device.DeviceInfo.FirmwareImage.{i}.Download()`, and taken again when
+`Device.DeviceInfo.FirmwareImage.{i}.Activate()` is called. Setting `BootFirmwareImage` does not take it again, so the new image
+starts with the configuration from the time of the download.
+
+Pass the same keep arguments to `Device.DeviceInfo.FirmwareImage.{i}.Download()` and `Device.DeviceInfo.FirmwareImage.{i}.Activate()`.
+
+## 6. CWMP
+
+CWMP installs firmware with the `Download` RPC. The supported firmware file types are:
+
+| FileType | Activated and rebooted | Configuration |
+|---|---|---|
+| `1 Firmware Upgrade Image` | yes | Per the CWMP keep settings below |
+| `6 Stored Firmware Image` | no | Per the CWMP keep settings below |
+| `X GENEXIS-EU UPGRADE-WITH-NOCONF` | yes | KeepConfig `false` |
+| `X GENEXIS-EU UPGRADE-WITH-USERCONF` | yes | ConfigScope `UserOnly` |
+| `X GENEXIS-EU UPGRADE-WITH-FULLCONF` | yes | ConfigScope `All` |
+
+The `X GENEXIS-EU` file types are available when icwmp is built with opconf support.
+
+When signing is enforced, every firmware file type must be a signed image, see
+[Signed firmware](#signed-firmware).
+
+With `6 Stored Firmware Image`, the image is installed but not activated. To boot it, the ACS
+sets `Device.DeviceInfo.BootFirmwareImage` and sends a `Reboot` RPC.
+
+For file types `1` and `6`, the keep settings come from the CWMP configuration, which opconf sets
+from `management.cwmp` in `opconf.json`:
+
+```json
+"management": {
+  "cwmp": {
+    "KeepConfig": true,
+    "ConfigScope": "UserOnly",
+    "KeepOpConf": true
+  }
 }
-root@iopsys-44d43771aff0:~# crontab -l
-52 22 21 2 * sh /usr/share/bbfdm/scripts/bbf_activate_handler.sh 'WhenIdle' '2' '1800' '0' '' ''
-52 23 21 2 * sh /usr/share/bbfdm/scripts/bbf_activate_handler.sh 'WhenIdle' '2' '3600' '0' '' ''
-22 22 22 2 * sh /usr/share/bbfdm/scripts/bbf_activate_handler.sh 'Immediately' '2' '86400' '1' '' ''
-root@iopsys-44d43771aff0:~# 
-
 ```
 
-For those cron jobs it is required to give the handler script to be executed which is in our case [bbf_activate_handler.sh](../../libbbfdm/scripts/bbf_activate_handler.sh). And, it is located under '/usr/share/bbfdm/scripts/' in the device.
+When a key is not set, the default from [section 1](#vendor-extensions) applies.
 
+`ScheduleDownload` accepts up to two time windows. The download starts at the beginning of a
+window and is retried `MaxRetries` times on failure. `WindowMode` `4 Confirmation Needed` is not
+supported.
 
-### Activate Handler for different Mode support
-
-The aim of `bbf_activate_handler.sh` script is to manage firmware images based on the **mode** and the other passed arguments.
-
-
-#### 1. Mode 'AnyTime' and 'Immediately':
-
-For these modes and based on the firmware bank id, the required firmware image will be immediately activated at start time. The TimeWindow.{i}.End is ignored.
-
-#### 2. How to handle 'WhenIdle' mode:
-
-Definition of WhenIdle may vary for each deployment and customer, to make it customizable [bbf_check_idle.sh](../../libbbfdm/scripts/bbf_check_idle.sh) script is used. It is assumed that customer shall overwrite this file using customer-config to match with there requirement.
-
-In this mode, [bbf_activate_handler.sh](../../libbbfdm/scripts/bbf_activate_handler.sh) script calls this script [bbf_check_idle.sh](../../libbbfdm/scripts/bbf_check_idle.sh) to determine the idle state of the device. [bbf_activate_handler.sh](../../libbbfdm/scripts/bbf_activate_handler.sh) assumes the device as idle if the exit status of the above script is 0, or if the [bbf_check_idle.sh](../../libbbfdm/scripts/bbf_check_idle.sh) is not present in the predefined path "ACTIVATE_HANDLER_FILE@dmcommon.h".
-
-
-If the exit code from the idle script is zero then firmware image can be activated. Otherwise, it has to wait for next time slot which is defined by 'RETRY_TIME' variable.
-
-> Note1: The time slot is set through 'RETRY_TIME' variable which is defined under '/usr/share/bbfdm/scripts/bbf_activate_handler.sh' script.
-
-> Note2: The exit status of the script [bbf_check_idle.sh](../../libbbfdm/scripts/bbf_check_idle.sh) is important because based on it, the '[bbf_activate_handler.sh](../../libbbfdm/scripts/bbf_activate_handler.sh) script will decide whether the image can be activated or not.
-
-> Note3: Algorithm/Logic to determine the Idle state of device is out of scope of this document and it is expected that users overwrite this script with the logic to determine the same in actual deployment.
-
-> Note4: If 1 or more TimeWindow.{i}.Mode is set to 'WhenIdle' and all of them fails to get the idle state. The latest TimeWindow instance will force the device to activate the firmware image.
-
-> Note5: If the idle script [bbf_check_idle.sh](../../libbbfdm/scripts/bbf_check_idle.sh) not present in the pre-defined path "ACTIVATE_HANDLER_FILE@dmcommon.h", then the device is assumed to be in ideal state and the firmware shall be activated instantly.
-
-> Note6: It is very likely that TimeWindow with 'WhenIdle' mode might not find any suitable Idle state, in that case firmware shall not be activated. If users/operators want to make sure that firmware gets activated at the end, then they can add a TimeWindow with 'AnyTime/Immediate' mode at the end, to activate the firmware.
-
-
-#### Good to know
-
-* TimeWindow instance arguments are optional.
-
-* TimeWindow instances attributes must not overlap.
-
-* If TimeWindow.{i}.Start is set, TimeWindow.{i}.End and TimeWindow.{i}.Mode become mondatory.
-
-* The firmware activation is done by [bbf_activate_handler.sh](../../libbbfdm/scripts/bbf_activate_handler.sh) script as per the defined Mode in TimeWindow, but if the TimeWindow is not defined, it will activate the requested FirmwareImage instance immediately.
-
-* If the customer wants to be sure that the required firmware is getting activated at the end then they can define the TimeWindow.{i}.Mode as 'AnyTime' or 'Immediately' in the last TimeWindow instance.
-
-* This document is only target for Firmware management using USP.
-
-* TimeWindow.{i}.Mode = 'ConfirmationNeeded' is not supported.
-
+After the reboot the device sends `TransferComplete`, and `4 VALUE CHANGE` when the
+`SoftwareVersion` changed.
