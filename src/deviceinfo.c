@@ -58,52 +58,54 @@ static int get_device_devicecategory(char *refparam, struct dmctx *ctx, void *da
 
 static int get_device_manufacturer(char *refparam, struct dmctx *ctx, void *data, char *instance, char **value)
 {
-	dmuci_get_option_value_string("cwmp","cpe","manufacturer", value);
+	db_get_value_string("device", "deviceinfo", "Manufacturer", value);
 	if (*value[0] == '\0')
-		db_get_value_string("device", "deviceinfo", "Manufacturer", value);
+		dmuci_get_option_value_string("cwmp","cpe","manufacturer", value);
 
 	return 0;
 }
 
 static int get_device_manufactureroui(char *refparam, struct dmctx *ctx, void *data, char *instance, char **value)
 {
-	dmuci_get_option_value_string("cwmp", "cpe", "manufacturer_oui", value);
+	db_get_value_string("device", "deviceinfo", "ManufacturerOUI", value);
 	if (*value[0] == '\0')
-		db_get_value_string("device", "deviceinfo", "ManufacturerOUI", value);
+		dmuci_get_option_value_string("cwmp", "cpe", "manufacturer_oui", value);
 
 	return 0;
 }
 
 static int get_device_modelname(char *refparam, struct dmctx *ctx, void *data, char *instance, char **value)
 {
-	dmuci_get_option_value_string("cwmp", "cpe", "model_name", value);
+	db_get_value_string("device", "deviceinfo", "ModelName", value);
 	if (*value[0] == '\0')
-		db_get_value_string("device", "deviceinfo", "ModelName", value);
+		dmuci_get_option_value_string("cwmp", "cpe", "model_name", value);
+
 	return 0;
 }
 
 static int get_device_description(char *refparam, struct dmctx *ctx, void *data, char *instance, char **value)
 {
-	dmuci_get_option_value_string("cwmp", "cpe", "description", value);
+	db_get_value_string("device", "deviceinfo", "Description", value);
 	if (*value[0] == '\0')
-		db_get_value_string("device", "deviceinfo", "Description", value);
+		dmuci_get_option_value_string("cwmp", "cpe", "description", value);
+
 	return 0;
 }
 
 static int get_device_productclass(char *refparam, struct dmctx *ctx, void *data, char *instance, char **value)
 {
-	dmuci_get_option_value_string("cwmp", "cpe", "product_class", value);
+	db_get_value_string("device", "deviceinfo", "ProductClass", value);
 	if (*value[0] == '\0')
-		db_get_value_string("device", "deviceinfo", "ProductClass", value);
+		dmuci_get_option_value_string("cwmp", "cpe", "product_class", value);
 
 	return 0;
 }
 
 static int get_device_serialnumber(char *refparam, struct dmctx *ctx, void *data, char *instance, char **value)
 {
-	dmuci_get_option_value_string("cwmp", "cpe", "serial_number", value);
+	db_get_value_string("device", "deviceinfo", "SerialNumber", value);
 	if (*value[0] == '\0')
-		db_get_value_string("device", "deviceinfo", "SerialNumber", value);
+		dmuci_get_option_value_string("cwmp", "cpe", "serial_number", value);
 
 	return 0;
 }
@@ -116,9 +118,9 @@ static int get_device_hardwareversion(char *refparam, struct dmctx *ctx, void *d
 
 static int get_device_softwareversion(char *refparam, struct dmctx *ctx, void *data, char *instance, char **value)
 {
-	dmuci_get_option_value_string("cwmp", "cpe", "software_version", value);
+	db_get_value_string("device", "deviceinfo", "SoftwareVersion", value);
 	if (*value[0] == '\0')
-		db_get_value_string("device", "deviceinfo", "SoftwareVersion", value);
+		dmuci_get_option_value_string("cwmp", "cpe", "software_version", value);
 
 	return 0;
 }
