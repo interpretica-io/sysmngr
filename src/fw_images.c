@@ -147,6 +147,13 @@ static void fwbank_copy_config(const char *keep_settings, const char *keep_opcon
 	}
 }
 
+static void fwbank_clear_schedule(void)
+{
+	char output[64] = {0};
+
+	run_cmd("/etc/sysmngr/fwbank call clear_schedule 2> /dev/null", output, sizeof(output));
+}
+
 static bool fwbank_set_bootbank(const char *bank_id)
 {
 	return sysmngr_fwbank_set_bootbank((uint32_t)DM_STRTOUL(bank_id));
@@ -784,6 +791,9 @@ static int operate_DeviceInfoFirmwareImage_Activate(char *refparam, struct dmctx
 
 	if (!DM_STRLEN(bank_id))
 		return USP_FAULT_COMMAND_FAILURE;
+
+	// A new Activate supersedes any earlier time window schedule
+	fwbank_clear_schedule();
 
 	if (DM_STRLEN(start_time[0])) {
 		// cppcheck-suppress cert-MSC24-C
