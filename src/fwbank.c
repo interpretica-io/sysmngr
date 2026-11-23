@@ -62,15 +62,16 @@ struct blobmsg_policy sysmngr_dump_policy[] = {
 	{ "bank", BLOBMSG_TYPE_ARRAY }
 };
 
-struct blobmsg_policy sysmngr_bank_policy[] = {
-	{ "name", BLOBMSG_TYPE_STRING },
-	{ "id", BLOBMSG_TYPE_INT32 },
-	{ "active", BLOBMSG_TYPE_BOOL },
-	{ "boot", BLOBMSG_TYPE_BOOL },
-	{ "upgrade", BLOBMSG_TYPE_BOOL },
-	{ "fwver", BLOBMSG_TYPE_STRING },
-	{ "swver", BLOBMSG_TYPE_STRING },
-	{ "status", BLOBMSG_TYPE_STRING }
+struct blobmsg_policy sysmngr_bank_policy[__BANK_MAX] = {
+	[BANK_NAME] = { "name", BLOBMSG_TYPE_STRING },
+	[BANK_ID] = { "id", BLOBMSG_TYPE_INT32 },
+	[BANK_ACTIVE] = { "active", BLOBMSG_TYPE_BOOL },
+	[BANK_BOOT] = { "boot", BLOBMSG_TYPE_BOOL },
+	[BANK_UPGRADE] = { "upgrade", BLOBMSG_TYPE_BOOL },
+	[BANK_FWVER] = { "fwver", BLOBMSG_TYPE_STRING },
+	[BANK_SWVER] = { "swver", BLOBMSG_TYPE_STRING },
+	[BANK_OMCI_SWVER] = { "omci_swver", BLOBMSG_TYPE_STRING },
+	[BANK_STATUS] = { "status", BLOBMSG_TYPE_STRING }
 };
 
 static void _sysmngr_task_finish_callback(struct uloop_process *p, int ret)
@@ -248,15 +249,18 @@ static int validate_global_fwbank_dump(struct blob_buf *fwbank_dump_bb)
 	int rem = 0, valid = -1;
 
 	blobmsg_for_each_attr(entry, tb[0], rem) { // parse bank array
-		struct blob_attr *t[8] = {0};
+		struct blob_attr *t[ARRAY_SIZE(sysmngr_bank_policy)] = {0};
+		size_t i = 0;
 
 		if (blobmsg_parse(sysmngr_bank_policy, ARRAY_SIZE(sysmngr_bank_policy), t, blobmsg_data(entry), blobmsg_len(entry))) {
 			BBFDM_ERR("Failed to parse bank entry");
 			continue;
 		}
 
-		// mark the valid flag, if one bank has valid data
-		if (t[0] && t[1] && t[2] && t[3] && t[4] && t[5] && t[6] && t[7]) {
+		// mark the valid flag, if one bank has every field but the optional omci_swver
+		for (i = 0; i < ARRAY_SIZE(t) && (t[i] || i == BANK_OMCI_SWVER); i++)
+			;
+		if (i == ARRAY_SIZE(t)) {
 			valid = 0;
 			break;
 		}

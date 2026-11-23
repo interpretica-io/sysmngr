@@ -12,8 +12,21 @@
 #ifndef __FWBANK_H
 #define __FWBANK_H
 
+enum {
+	BANK_NAME,
+	BANK_ID,
+	BANK_ACTIVE,
+	BANK_BOOT,
+	BANK_UPGRADE,
+	BANK_FWVER,
+	BANK_SWVER,
+	BANK_OMCI_SWVER,
+	BANK_STATUS,
+	__BANK_MAX
+};
+
 extern struct blobmsg_policy sysmngr_dump_policy[];
-extern struct blobmsg_policy sysmngr_bank_policy[];
+extern struct blobmsg_policy sysmngr_bank_policy[__BANK_MAX];
 
 struct blob_buf *sysmngr_fwbank_dump(void);
 bool sysmngr_fwbank_set_bootbank(uint32_t bank_id);

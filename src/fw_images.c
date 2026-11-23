@@ -44,32 +44,28 @@ struct fw_download_data {
 **************************************************************/
 static char *get_blobmsg_option_value(struct blob_attr *entry, const char *option_name)
 {
-	struct blob_attr *tb[9] = {0};
+	struct blob_attr *tb[__BANK_MAX] = {0};
 	char *option_value = NULL;
+	int i = 0;
 
 	if (!entry)
 		return "";
 
-	blobmsg_parse(sysmngr_bank_policy, 9, tb, blobmsg_data(entry), blobmsg_len(entry));
+	blobmsg_parse(sysmngr_bank_policy, __BANK_MAX, tb, blobmsg_data(entry), blobmsg_len(entry));
 
-	if (DM_STRCMP(sysmngr_bank_policy[0].name, option_name) == 0 && tb[0]) // Name
-		option_value = dmstrdup(blobmsg_get_string(tb[0]));
-	else if (DM_STRCMP(sysmngr_bank_policy[1].name, option_name) == 0 && tb[1]) // ID
-		dmasprintf(&option_value, "%d", blobmsg_get_u32(tb[1]));
-	else if (DM_STRCMP(sysmngr_bank_policy[2].name, option_name) == 0 && tb[2]) // Active
-		option_value = dmstrdup(blobmsg_get_bool(tb[2]) ? "true" : "false");
-	else if (DM_STRCMP(sysmngr_bank_policy[3].name, option_name) == 0 && tb[3]) // Boot
-		option_value = dmstrdup(blobmsg_get_bool(tb[3]) ? "true" : "false");
-	else if (DM_STRCMP(sysmngr_bank_policy[4].name, option_name) == 0 && tb[4]) // Upgrade
-		option_value = dmstrdup(blobmsg_get_bool(tb[4]) ? "true" : "false");
-	else if (DM_STRCMP(sysmngr_bank_policy[5].name, option_name) == 0 && tb[5]) // Firmware Version
-		option_value = dmstrdup(blobmsg_get_string(tb[5]));
-	else if (DM_STRCMP(sysmngr_bank_policy[6].name, option_name) == 0 && tb[6]) // Software Version
-		option_value = dmstrdup(blobmsg_get_string(tb[6]));
-	else if (DM_STRCMP(sysmngr_bank_policy[7].name, option_name) == 0 && tb[7]) // OMCI Software Version
-		option_value = dmstrdup(blobmsg_get_string(tb[7]));
-	else if (DM_STRCMP(sysmngr_bank_policy[8].name, option_name) == 0 && tb[8]) // Status
-		option_value = dmstrdup(blobmsg_get_string(tb[8]));
+	for (i = 0; i < __BANK_MAX; i++) {
+		if (!tb[i] || DM_STRCMP(sysmngr_bank_policy[i].name, option_name) != 0)
+			continue;
+
+		if (sysmngr_bank_policy[i].type == BLOBMSG_TYPE_STRING)
+			option_value = dmstrdup(blobmsg_get_string(tb[i]));
+		else if (sysmngr_bank_policy[i].type == BLOBMSG_TYPE_INT32)
+			dmasprintf(&option_value, "%d", blobmsg_get_u32(tb[i]));
+		else if (sysmngr_bank_policy[i].type == BLOBMSG_TYPE_BOOL)
+			option_value = dmstrdup(blobmsg_get_bool(tb[i]) ? "true" : "false");
+
+		break;
+	}
 
 	return option_value ? option_value : "";
 }
