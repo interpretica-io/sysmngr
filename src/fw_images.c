@@ -739,7 +739,7 @@ static int operate_DeviceInfoFirmwareImage_Activate(char *refparam, struct dmctx
 #endif
 
 	for (int i = 0; i < MAX_TIME_WINDOW; i++) {
-		char buf[32] = {0};
+		char buf[64] = {0};
 
 		snprintf(buf, sizeof(buf), "TimeWindow.%d.Start", i + 1);
 		start_time[i] = dmjson_get_value((json_object *)value, 1, buf);
