@@ -93,7 +93,7 @@ static int write_alarm_value(const char *sysfs_path, int trip_point_num, const c
 
 	/* For thermal zones: try trip_point_X_temp */
 	if (strstr(sysfs_path, "thermal_zone")) {
-		char *last_slash = strrchr(sysfs_path, '/');
+		const char *last_slash = strrchr(sysfs_path, '/');
 		if (last_slash) {
 			char zone_dir[480];  /* Leave room for suffix in alarm_path */
 			size_t dir_len = last_slash - sysfs_path;
@@ -124,7 +124,7 @@ static int read_alarm_value(const char *sysfs_path, int trip_point_num, const ch
 
 	/* For thermal zones: try trip_point_X_temp */
 	if (strstr(sysfs_path, "thermal_zone")) {
-		char *last_slash = strrchr(sysfs_path, '/');
+		const char *last_slash = strrchr(sysfs_path, '/');
 		if (last_slash) {
 			char zone_dir[480];  /* Leave room for suffix in alarm_path */
 			size_t dir_len = last_slash - sysfs_path;
