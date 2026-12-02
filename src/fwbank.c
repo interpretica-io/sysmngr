@@ -115,7 +115,7 @@ static void task_callback(const char *command, int *pipe_fds)
 	ssize_t read;
 	size_t len;
 
-	FILE *pipe = popen(command, "r"); // flawfinder: ignore
+	FILE *pipe = popen(command, "r"); // flawfinder: ignore // NOLINT(cert-env33-c): FWBANK_DUMP_CMD, or the upgrade command with quote-free JSON
 	if (pipe == NULL)
 		exit(EXIT_FAILURE);
 
@@ -372,7 +372,7 @@ int fill_fwbank_dump(void)
 	}
 
 	snprintf(cmd, sizeof(cmd), "timeout 120 %s", FWBANK_DUMP_CMD);
-	FILE *pipe = popen(cmd, "r"); // flawfinder: ignore
+	FILE *pipe = popen(cmd, "r"); // flawfinder: ignore // NOLINT(cert-env33-c): constant command
 	if (pipe == NULL) {
 		BBFDM_ERR("Failed to read firmware details");
 		return -1;
@@ -600,6 +600,14 @@ static int sysmngr_fwbank_upgrade(struct blob_buf *bbp, int bank_id, struct ubus
 
 	str = blobmsg_format_json(bbp->head, true);
 	if (str == NULL) {
+		return -1;
+	}
+
+	/* The JSON holds ubus caller input and goes into the shell command
+	 * below inside single quotes: a quote in it would end the quoting. */
+	if (strchr(str, '\'') != NULL) {
+		BBFDM_ERR("Refusing fwbank upgrade arguments with a single quote");
+		FREE(str);
 		return -1;
 	}
 

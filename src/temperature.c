@@ -246,7 +246,7 @@ static void scan_mwctl_sensors(json_object *sensors_array)
 		/* Build command for popen - interface name is validated */
 		snprintf(cmd, sizeof(cmd), "/usr/sbin/mwctl %s stat 2>/dev/null", ifname);
 
-		fp = popen(cmd, "r"); // flawfinder: ignore
+		fp = popen(cmd, "r"); // flawfinder: ignore // NOLINT(cert-env33-c): interface name from a fixed list
 		if (!fp)
 			continue;
 
@@ -302,7 +302,7 @@ static void scan_wlctl_sensors(json_object *sensors_array)
 		/* Build command for popen - interface name is validated */
 		snprintf(cmd, sizeof(cmd), "/usr/sbin/wlctl -i %s phy_tempsense 2>/dev/null", ifname);
 
-		fp = popen(cmd, "r"); // flawfinder: ignore
+		fp = popen(cmd, "r"); // flawfinder: ignore // NOLINT(cert-env33-c): interface name from a fixed list
 		if (!fp)
 			continue;
 
@@ -384,7 +384,7 @@ static void scan_xpon_sensors(json_object *sensors_array)
 	char output[256];
 	int temp_value = 0;
 
-	fp = popen("ubus -t 1 call xpon status 2>/dev/null | jsonfilter -e '@.ONU[0].ANI[0].Transceiver[0].Temperature'", "r"); // flawfinder: ignore
+	fp = popen("ubus -t 1 call xpon status 2>/dev/null | jsonfilter -e '@.ONU[0].ANI[0].Transceiver[0].Temperature'", "r"); // flawfinder: ignore // NOLINT(cert-env33-c): constant command
 	if (!fp)
 		return;
 
