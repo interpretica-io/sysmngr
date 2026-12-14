@@ -39,11 +39,12 @@ dut_commands() {
 To make a device require images signed under $ca${subject:+ ($subject)},
 install it:
 
-  dmcli do "Device.Security.AddCertificateBundle()" \\
-  	Name=$name BundleFormat=PEM Bundle="\$(cat $ca)"
+  dmcli do "Device.Security.AddCABundle()" \\
+  	Name=$name Bundle="\$(cat $ca)"
 
-then bind the instance it returns:
+then bind the certificate the returned bundle references:
 
+  dmcli get Device.Security.CABundle.1.CACertificates
   dmcli set Device.DeviceInfo.X_IOWRT_EU_FirmwareSecurity.Certificate Device.Security.Certificate.3
 
 The quotes around the command name matter, the shell would otherwise choke on

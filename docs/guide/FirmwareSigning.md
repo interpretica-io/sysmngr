@@ -162,16 +162,20 @@ Over an authenticated CWMP/USP session.
    (hex-encoded PEM is also accepted):
 
    ```sh
-   dmcli do "Device.Security.AddCertificateBundle()" \
-   	Name=firmware-ca BundleFormat=PEM Bundle="$(cat firmware_ca.pem)"
+   dmcli do "Device.Security.AddCABundle()" \
+   	Name=firmware-ca Bundle="$(cat firmware_ca.pem)"
    ```
 
    Quote the command name — an unquoted `()` is a syntax error in the device shell. It returns the
-   instance it created, for example `Device.Security.Certificate.3`, which is what you bind next.
+   bundle it created, for example `Device.Security.CABundle.1`. The certificate to bind is the one
+   that bundle references:
 
-   Older firmware refuses a certificate with no private key here, with fault **7264, Failed To
-   Import Private Key**; on those, install it with `AddCABundle()` instead and find the certificate
-   instance it created with `dmcli get Device.Security.Certificate.`.
+   ```sh
+   dmcli get Device.Security.CABundle.1.CACertificates    # e.g. Device.Security.Certificate.3
+   ```
+
+   Do not use `AddCertificateBundle()` for this: it installs a certificate together with its private
+   key, and refuses a certificate without one with fault **7264, Failed To Import Private Key**.
 
 2. Bind it:
 
@@ -248,12 +252,13 @@ operator's ability to sign means rotating the CA on the devices (scenario E).
 
 ### E. Rotate the anchor
 
-Install the new certificate and re-point the binding. Same two commands as scenario B, and the
+Install the new certificate and re-point the binding. Same commands as scenario B, and the
 switch takes effect on the next upgrade:
 
 ```sh
-dmcli do "Device.Security.AddCertificateBundle()" \
-	Name=firmware-ca-2027 BundleFormat=PEM Bundle="$(cat firmware_ca_2027.pem)"
+dmcli do "Device.Security.AddCABundle()" \
+	Name=firmware-ca-2027 Bundle="$(cat firmware_ca_2027.pem)"
+dmcli get Device.Security.CABundle.2.CACertificates    # e.g. Device.Security.Certificate.4
 dmcli set Device.DeviceInfo.X_IOWRT_EU_FirmwareSecurity.Certificate Device.Security.Certificate.4
 ```
 
