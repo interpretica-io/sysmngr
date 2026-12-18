@@ -604,8 +604,9 @@ static int get_TemperatureSensor_high_alarm_value(char *refparam, struct dmctx *
 
 static int set_TemperatureSensor_high_alarm_value(char *refparam, struct dmctx *ctx, void *data, char *instance, char *value, int action)
 {
-	/* trip_point_0_temp for thermal zones, temp*_max for hwmon */
-	return set_alarm_value_common(ctx, data, value, action, 0, "max");
+	/* temp*_max for hwmon only. The getter still shows a thermal zone's
+	 * trip_point_0_temp, but that trip drives cooling, so it isn't written. */
+	return set_alarm_value_common(ctx, data, value, action, -1, "max");
 }
 
 /******************************************************************************************************************************
