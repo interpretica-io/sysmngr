@@ -91,8 +91,8 @@ static int write_alarm_value(const char *sysfs_path, int trip_point_num, const c
 	if (!sysfs_path || sysfs_path[0] == '\0')
 		return -1;
 
-	/* For thermal zones: try trip_point_X_temp */
-	if (strstr(sysfs_path, "thermal_zone")) {
+	/* For thermal zones: try trip_point_X_temp (skipped when trip_point_num < 0) */
+	if (trip_point_num >= 0 && strstr(sysfs_path, "thermal_zone")) {
 		const char *last_slash = strrchr(sysfs_path, '/');
 		if (last_slash) {
 			char zone_dir[480];  /* Leave room for suffix in alarm_path */
@@ -122,8 +122,8 @@ static int read_alarm_value(const char *sysfs_path, int trip_point_num, const ch
 	if (!sysfs_path || sysfs_path[0] == '\0')
 		return -1;
 
-	/* For thermal zones: try trip_point_X_temp */
-	if (strstr(sysfs_path, "thermal_zone")) {
+	/* For thermal zones: try trip_point_X_temp (skipped when trip_point_num < 0) */
+	if (trip_point_num >= 0 && strstr(sysfs_path, "thermal_zone")) {
 		const char *last_slash = strrchr(sysfs_path, '/');
 		if (last_slash) {
 			char zone_dir[480];  /* Leave room for suffix in alarm_path */
@@ -568,8 +568,9 @@ static int get_TemperatureSensor_low_alarm_value(char *refparam, struct dmctx *c
 	if (!sysfs_path || sysfs_path[0] == '\0')
 		return 0;
 
-	/* trip_point_1_temp for thermal zones, temp*_crit for hwmon */
-	if (read_alarm_value(sysfs_path, 1, "crit", &alarm_value) == 0) {
+	/* temp*_min for hwmon. A thermal zone has no low alarm: its trip
+	 * points are cooling and shutdown thresholds. */
+	if (read_alarm_value(sysfs_path, -1, "min", &alarm_value) == 0) {
 		dmasprintf(value, "%d", alarm_value / 1000);
 	}
 
@@ -578,8 +579,8 @@ static int get_TemperatureSensor_low_alarm_value(char *refparam, struct dmctx *c
 
 static int set_TemperatureSensor_low_alarm_value(char *refparam, struct dmctx *ctx, void *data, char *instance, char *value, int action)
 {
-	/* trip_point_1_temp for thermal zones, temp*_crit for hwmon */
-	return set_alarm_value_common(ctx, data, value, action, 1, "crit");
+	/* temp*_min for hwmon only, never a thermal zone trip point or temp*_crit */
+	return set_alarm_value_common(ctx, data, value, action, -1, "min");
 }
 
 static int get_TemperatureSensor_high_alarm_value(char *refparam, struct dmctx *ctx, void *data, char *instance, char **value)
