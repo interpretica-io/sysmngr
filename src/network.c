@@ -52,9 +52,14 @@ static int read_tcp_write_memory_limits(int *min_size, int *default_size, int *m
 
 static int get_supported_congestion_controls(char *output, size_t output_size)
 {
-	const char *delim = " ";
+	const char *delim = " \t\n";
 	char *token, buffer[128];
 	size_t pos = 0;
+
+	if (output_size == 0)
+		return -1;
+
+	output[0] = '\0';
 
 	// Read available congestion control algorithms
 	if (read_file_content(TCP_CONGESTION_CONTROL_PATH, buffer, sizeof(buffer)) == -1)
@@ -64,16 +69,31 @@ static int get_supported_congestion_controls(char *output, size_t output_size)
 	token = strtok(buffer, delim);
 
 	while (token != NULL) {
-		if (strstr(token, "reno"))
-			pos += snprintf(&output[pos], output_size - pos, "Reno,");
-		else if (strstr(token, "cubic"))
-			pos += snprintf(&output[pos], output_size - pos, "Cubic,");
-		else if (strstr(token, "newreno"))
-			pos += snprintf(&output[pos], output_size - pos, "New Reno,");
-		else if (strstr(token, "vegas"))
-			pos += snprintf(&output[pos], output_size - pos, "Vegas,");
-		else if (strstr(token, "tahoe"))
-			pos += snprintf(&output[pos], output_size - pos, "Tahoe,");
+		const char *name = NULL;
+
+		/* Kernel names are matched exactly: "newreno" also contains "reno".
+		 * TR-181 only enumerates Tahoe, Reno, New Reno and Vegas, so other
+		 * algorithms are reported as vendor values, or left out. */
+		if (strcmp(token, "reno") == 0)
+			name = "Reno";
+		else if (strcmp(token, "newreno") == 0)
+			name = "New Reno";
+		else if (strcmp(token, "vegas") == 0)
+			name = "Vegas";
+		else if (strcmp(token, "tahoe") == 0)
+			name = "Tahoe";
+#ifdef CUSTOM_PREFIX
+		else if (strcmp(token, "cubic") == 0)
+			name = CUSTOM_PREFIX "Cubic";
+#endif
+
+		if (name) {
+			int n = snprintf(&output[pos], output_size - pos, "%s,", name);
+
+			if (n < 0 || (size_t)n >= output_size - pos)
+				break;
+			pos += n;
+		}
 
 		token = strtok(NULL, delim);
 	}
