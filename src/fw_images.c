@@ -143,6 +143,57 @@ static void fwbank_copy_config(const char *keep_settings, const char *keep_opcon
 	}
 }
 
+/* Append src to buf as one single-quoted sh word. A quote in src ends the
+ * quoted part and comes back as \'. Return false when the word does not fit,
+ * or when it holds a line break or a percent sign: a line break ends the
+ * crontab line, and cron reads % as one. */
+static bool append_sh_word(char *buf, size_t size, size_t *len, const char *src)
+{
+	const char *p = src ? src : "";
+
+	if (strpbrk(p, "%\r\n") != NULL)
+		return false;
+
+	if (*len + 2 >= size)
+		return false;
+
+	buf[(*len)++] = ' ';
+	buf[(*len)++] = '\'';
+
+	for (; *p; p++) {
+		const char *put = (*p == '\'') ? "'\\''" : p;
+		size_t n = (*p == '\'') ? 4 : 1;
+
+		if (*len + n >= size)
+			return false;
+
+		memcpy(buf + *len, put, n);
+		*len += n;
+	}
+
+	if (*len + 1 >= size)
+		return false;
+
+	buf[(*len)++] = '\'';
+	buf[*len] = '\0';
+	return true;
+}
+
+/* The activate handler reads a keep flag with atoi(): give it 1 or 0 */
+static const char *keep_flag_arg(const char *value)
+{
+	bool b = false;
+
+	if (value == NULL)
+		return "1";
+
+	if (*value == '\0')
+		return "";
+
+	string_to_bool(value, &b);
+	return b ? "1" : "0";
+}
+
 static void fwbank_clear_schedule(void)
 {
 	char output[64] = {0};
@@ -736,6 +787,18 @@ static int operate_DeviceInfoFirmwareImage_Activate(char *refparam, struct dmctx
 	keep_config = dmjson_get_value((json_object *)value, 1, CUSTOM_PREFIX"KeepConfig");
 	keep_opconf = dmjson_get_value((json_object *)value, 1, CUSTOM_PREFIX"KeepOpConf");
 	config_scope = dmjson_get_value((json_object *)value, 1, CUSTOM_PREFIX"ConfigScope");
+
+	/* These arguments go into a shell command and into the crontab of root */
+	char *Config_Scope[] = {"All", "UserOnly", NULL};
+
+	if (DM_STRLEN(keep_config) && bbfdm_validate_boolean(ctx, keep_config))
+		return USP_FAULT_INVALID_ARGUMENT;
+
+	if (DM_STRLEN(keep_opconf) && bbfdm_validate_boolean(ctx, keep_opconf))
+		return USP_FAULT_INVALID_ARGUMENT;
+
+	if (DM_STRLEN(config_scope) && bbfdm_validate_string(ctx, config_scope, -1, -1, Config_Scope, NULL))
+		return USP_FAULT_INVALID_ARGUMENT;
 #endif
 
 	for (int i = 0; i < MAX_TIME_WINDOW; i++) {
@@ -788,6 +851,47 @@ static int operate_DeviceInfoFirmwareImage_Activate(char *refparam, struct dmctx
 	if (!DM_STRLEN(bank_id))
 		return USP_FAULT_COMMAND_FAILURE;
 
+	// Make every crontab line first: a line that does not fit fails the
+	// call and keeps the earlier schedule
+	char rows[MAX_TIME_WINDOW][512] = {0};
+
+	for (int i = 0; i < MAX_TIME_WINDOW && DM_STRLEN(start_time[i]); i++) {
+		char duration[32], force[8], retries[32] = {0};
+		time_t t_time = time(NULL);
+		long int start_t = (DM_STRTOL(start_time[i]) > 60) ? DM_STRTOL(start_time[i]) : 60;
+		t_time += start_t;
+		struct tm *tm_local = localtime(&t_time);
+		int n;
+		size_t len;
+
+		n = snprintf(rows[i], sizeof(rows[i]), "%d %d %d %d * sh %s",
+				tm_local->tm_min, tm_local->tm_hour,
+				tm_local->tm_mday, tm_local->tm_mon + 1,
+				ACTIVATE_HANDLER_FILE);
+		if (n < 0 || (size_t)n >= sizeof(rows[i]))
+			return USP_FAULT_COMMAND_FAILURE;
+
+		len = (size_t)n;
+		snprintf(duration, sizeof(duration), "%ld", DM_STRTOL(end_time[i]) - DM_STRTOL(start_time[i]));
+		snprintf(force, sizeof(force), "%d", (i == last_idx));
+		if (DM_STRLEN(max_retries[i]))
+			snprintf(retries, sizeof(retries), "%ld", DM_STRTOL(max_retries[i]));
+
+		if (!append_sh_word(rows[i], sizeof(rows[i]), &len, mode[i]) ||
+		    !append_sh_word(rows[i], sizeof(rows[i]), &len, bank_id) ||
+		    !append_sh_word(rows[i], sizeof(rows[i]), &len, duration) ||
+		    !append_sh_word(rows[i], sizeof(rows[i]), &len, force) ||
+		    !append_sh_word(rows[i], sizeof(rows[i]), &len, retries) ||
+		    !append_sh_word(rows[i], sizeof(rows[i]), &len, keep_flag_arg(keep_config)) ||
+		    !append_sh_word(rows[i], sizeof(rows[i]), &len, keep_flag_arg(keep_opconf)) ||
+		    !append_sh_word(rows[i], sizeof(rows[i]), &len, config_scope) ||
+		    !append_sh_word(rows[i], sizeof(rows[i]), &len, user_message[i]) ||
+		    len + 1 >= sizeof(rows[i]))
+			return USP_FAULT_INVALID_ARGUMENT;
+
+		rows[i][len] = '\n';
+	}
+
 	// A new Activate supersedes any earlier time window schedule
 	fwbank_clear_schedule();
 
@@ -797,29 +901,15 @@ static int operate_DeviceInfoFirmwareImage_Activate(char *refparam, struct dmctx
 		if (!file)
 			return USP_FAULT_COMMAND_FAILURE;
 
-		for (int i = 0; i < MAX_TIME_WINDOW && DM_STRLEN(start_time[i]); i++) {
-			char buffer[512] = {0};
-			time_t t_time = time(NULL);
-			long int start_t = (DM_STRTOL(start_time[i]) > 60) ? DM_STRTOL(start_time[i]) : 60;
-			t_time += start_t;
-			struct tm *tm_local = localtime(&t_time);
-			size_t len;
+		bool written = true;
 
-			snprintf(buffer, sizeof(buffer), "%d %d %d %d * sh %s",
-					tm_local->tm_min, tm_local->tm_hour,
-					tm_local->tm_mday, tm_local->tm_mon + 1,
-					ACTIVATE_HANDLER_FILE);
-
-			len = strlen(buffer);
-			snprintf(buffer+len, sizeof(buffer)-len, " '%s' '%s' '%ld' '%d' '%s' '%s' '%s' '%s' '%s'\n",
-					mode[i], bank_id, (DM_STRTOL(end_time[i]) - DM_STRTOL(start_time[i])),
-					(i == last_idx), max_retries[i], (keep_config)?keep_config:"1",
-					(keep_opconf)?keep_opconf:"1", (config_scope)?config_scope:"", user_message[i]);
-
-			fprintf(file, "%s", buffer);
+		for (int i = 0; i < MAX_TIME_WINDOW && rows[i][0] != '\0'; i++) {
+			if (fputs(rows[i], file) == EOF)
+				written = false;
 		}
 
-		fclose(file);
+		if (fclose(file) != 0 || !written)
+			return USP_FAULT_COMMAND_FAILURE;
 
 		res = dmcmd_no_wait("/etc/init.d/cron", 1, "restart");
 	} else {
