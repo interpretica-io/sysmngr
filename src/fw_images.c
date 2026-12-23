@@ -736,6 +736,18 @@ static int operate_DeviceInfoFirmwareImage_Activate(char *refparam, struct dmctx
 	keep_config = dmjson_get_value((json_object *)value, 1, CUSTOM_PREFIX"KeepConfig");
 	keep_opconf = dmjson_get_value((json_object *)value, 1, CUSTOM_PREFIX"KeepOpConf");
 	config_scope = dmjson_get_value((json_object *)value, 1, CUSTOM_PREFIX"ConfigScope");
+
+	/* These arguments go into a shell command and into the crontab of root */
+	char *Config_Scope[] = {"All", "UserOnly", NULL};
+
+	if (DM_STRLEN(keep_config) && bbfdm_validate_boolean(ctx, keep_config))
+		return USP_FAULT_INVALID_ARGUMENT;
+
+	if (DM_STRLEN(keep_opconf) && bbfdm_validate_boolean(ctx, keep_opconf))
+		return USP_FAULT_INVALID_ARGUMENT;
+
+	if (DM_STRLEN(config_scope) && bbfdm_validate_string(ctx, config_scope, -1, -1, Config_Scope, NULL))
+		return USP_FAULT_INVALID_ARGUMENT;
 #endif
 
 	for (int i = 0; i < MAX_TIME_WINDOW; i++) {
@@ -775,6 +787,10 @@ static int operate_DeviceInfoFirmwareImage_Activate(char *refparam, struct dmctx
 			return USP_FAULT_INVALID_ARGUMENT;
 
 		if (DM_STRTOL(start_time[i]) > DM_STRTOL(end_time[i]))
+			return USP_FAULT_INVALID_ARGUMENT;
+
+		// The crontab line holds the message inside single quotes
+		if (strpbrk(user_message[i], "'%\r\n") != NULL)
 			return USP_FAULT_INVALID_ARGUMENT;
 
 		if (i != 0 && DM_STRTOL(end_time[i - 1]) > DM_STRTOL(start_time[i]))
