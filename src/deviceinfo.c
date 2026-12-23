@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2019-2024 iopsys Software Solutions AB
+ * Copyright (C) 2019-2026 iopsys Software Solutions AB
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU Lesser General Public License version 2.1
@@ -10,6 +10,8 @@
  */
 
 #include <libbbfdm-api/dmcommon.h>
+
+#include "device.h"
 
 #ifdef SYSMNGR_VENDOR_CONFIG_FILE
 #include "configs.h"
@@ -369,6 +371,6 @@ DMOBJ tDMDeviceInfoObj[] = {
 
 DM_MAP_OBJ tDynamicObj[] = {
 /* parentobj, nextobject, parameter */
-{"Device.", tDMDeviceInfoObj, NULL},
+{"Device.", tDMDeviceInfoObj, tDeviceParams},
 {0}
 };

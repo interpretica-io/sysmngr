@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2024 iopsys Software Solutions AB
+ * Copyright (C) 2024-2026 iopsys Software Solutions AB
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU Lesser General Public License version 2.1
@@ -13,6 +13,8 @@
 #define __UTILS_H
 
 #include <libbbfdm-api/dmcommon.h>
+
+#define DATAMODEL_FILE "/etc/sysmngr/datamodel.json"
 
 bool validate_checksum_value(const char *file_path, const char *checksum_algorithm, const char *checksum);
 bool validate_file_system_size(const char *file_size);

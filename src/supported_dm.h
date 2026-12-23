@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2021-2024 iopsys Software Solutions AB
+ * Copyright (C) 2021-2026 iopsys Software Solutions AB
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU Lesser General Public License version 2.1
@@ -13,6 +13,9 @@
 #define __SUPPORTED_DM_H
 
 extern DMLEAF tDeviceInfoSupportedDataModelParams[];
+
+void sysmngr_supported_dm_init(void);
+void sysmngr_supported_dm_clean(void);
 
 int browseDeviceInfoSupportedDataModelInst(struct dmctx *dmctx, DMNODE *parent_node, void *prev_data, char *prev_instance);
 

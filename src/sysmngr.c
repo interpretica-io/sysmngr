@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2024 iopsys Software Solutions AB
+ * Copyright (C) 2024-2026 iopsys Software Solutions AB
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU Lesser General Public License version 2.1
@@ -16,6 +16,8 @@
 #include <libubox/uloop.h>
 #include <libbbfdm-ubus/bbfdm-ubus.h>
 
+#include "device.h"
+
 #ifdef SYSMNGR_REBOOTS
 #include "reboots.h"
 #endif
@@ -30,6 +32,10 @@
 
 #if defined(SYSMNGR_FWBANK_UBUS_SUPPORT) || defined(SYSMNGR_FIRMWARE_IMAGE)
 #include "fwbank.h"
+#endif
+
+#ifdef SYSMNGR_SUPPORTED_DATA_MODEL
+#include "supported_dm.h"
 #endif
 
 #define DEFAULT_LOG_LEVEL LOG_INFO
@@ -127,6 +133,12 @@ int main(int argc, char **argv)
 	sysmngr_memory_init();
 #endif
 
+	sysmngr_device_init();
+
+#ifdef SYSMNGR_SUPPORTED_DATA_MODEL
+	sysmngr_supported_dm_init();
+#endif
+
 	if (bbfdm_ubus_register_init(&bbfdm_ctx))
 		goto out;
 
@@ -157,6 +169,10 @@ int main(int argc, char **argv)
 	uloop_run();
 
 out:
+#ifdef SYSMNGR_SUPPORTED_DATA_MODEL
+	sysmngr_supported_dm_clean();
+#endif
+
 #ifdef SYSMNGR_PROCESS_STATUS
 	sysmngr_process_clean(bbfdm_ctx.ubus_ctx);
 	sysmngr_cpu_clean();

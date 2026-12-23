@@ -1,6 +1,6 @@
 PROG = sysmngr
 
-OBJS = sysmngr.o deviceinfo.o utils.o
+OBJS = sysmngr.o device.o deviceinfo.o utils.o
 
 PROG_CFLAGS = $(CFLAGS) -Wall -Werror -fstrict-aliasing -g
 

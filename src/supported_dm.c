@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2021-2024 iopsys Software Solutions AB
+ * Copyright (C) 2021-2026 iopsys Software Solutions AB
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU Lesser General Public License version 2.1
@@ -11,31 +11,91 @@
 
 #include "utils.h"
 
-struct Supported_Data_Models
+struct data_model
 {
-	char url[128];
+	struct list_head list;
+	int instance;
+	char url[256];
 	char urn[128];
-	char features[128];
+	char features[256];
 };
 
-struct Supported_Data_Models Data_Models[] = {
-{"http://www.broadband-forum.org/cwmp/tr-181-2-18-1.xml","urn:broadband-forum-org:tr-181-2-18-1","IP,Wireless,Firewall,NAT,DHCP,QoS,DNS,GRE,UPnP"},
-{"http://www.broadband-forum.org/cwmp/tr-104-2-0-2.xml","urn:broadband-forum-org:tr-104-2-0-2", "VoiceService"},
-{"http://www.broadband-forum.org/cwmp/tr-143-1-1-0.xml","urn:broadband-forum-org:tr-143-1-1-0", "Ping,TraceRoute,Download,Upload,UDPecho,ServerSelectionDiag"},
-{"http://www.broadband-forum.org/cwmp/tr-157-1-3-0.xml","urn:broadband-forum-org:tr-157-1-3-0", "Bulkdata,SoftwareModules"},
-};
+static LIST_HEAD(g_supported_dm_details);
+
+/* True if the model has no depends, or at least one of the depends files exists */
+static bool data_model_supported(json_object *jmodel)
+{
+	json_object *files = NULL;
+
+	if (!json_object_object_get_ex(jmodel, "depends", &files))
+		return true;
+
+	if (!json_object_is_type(files, json_type_array)) {
+		BBF_ERR("depends is not an array in %s", DATAMODEL_FILE);
+		return false;
+	}
+
+	for (size_t i = 0; i < json_object_array_length(files); i++) {
+		if (file_exists(json_object_get_string(json_object_array_get_idx(files, i))))
+			return true;
+	}
+
+	return false;
+}
+
+/* Load the supported cwmp data models once, browse and get use the list */
+void sysmngr_supported_dm_init(void)
+{
+	json_object *root = json_object_from_file(DATAMODEL_FILE);
+	json_object *jmodels = NULL;
+
+	if (!json_object_object_get_ex(root, "cwmp", &jmodels) || !json_object_is_type(jmodels, json_type_array)) {
+		BBF_ERR("No cwmp data models in %s", DATAMODEL_FILE);
+		goto end;
+	}
+
+	for (size_t i = 0; i < json_object_array_length(jmodels); i++) {
+		json_object *jmodel = json_object_array_get_idx(jmodels, i);
+
+		if (!data_model_supported(jmodel))
+			continue;
+
+		struct data_model *model = calloc(1, sizeof(struct data_model));
+		if (model == NULL)
+			break;
+
+		/* Number by file position, so that a skipped model does not renumber the others */
+		model->instance = i + 1;
+		DM_STRNCPY(model->url, json_object_get_string(json_object_object_get(jmodel, "url")), sizeof(model->url));
+		DM_STRNCPY(model->urn, json_object_get_string(json_object_object_get(jmodel, "urn")), sizeof(model->urn));
+		DM_STRNCPY(model->features, json_object_get_string(json_object_object_get(jmodel, "features")), sizeof(model->features));
+		list_add_tail(&model->list, &g_supported_dm_details);
+	}
+
+end:
+	json_object_put(root);
+}
+
+void sysmngr_supported_dm_clean(void)
+{
+	struct data_model *model = NULL, *tmp = NULL;
+
+	list_for_each_entry_safe(model, tmp, &g_supported_dm_details, list) {
+		list_del(&model->list);
+		free(model);
+	}
+}
 
 /*************************************************************
 * ENTRY METHOD
 **************************************************************/
 int browseDeviceInfoSupportedDataModelInst(struct dmctx *dmctx, DMNODE *parent_node, void *prev_data, char *prev_instance)
 {
-	char *inst = NULL;
-	int i;
+	struct data_model *model = NULL;
 
-	for (i = 0; i < ARRAY_SIZE(Data_Models); i++) {
-		inst = handle_instance_without_section(dmctx, parent_node, i+1);
-		if (DM_LINK_INST_OBJ(dmctx, parent_node, (void *)&Data_Models[i], inst) == DM_STOP)
+	list_for_each_entry(model, &g_supported_dm_details, list) {
+		char *inst = handle_instance_without_section(dmctx, parent_node, model->instance);
+		if (DM_LINK_INST_OBJ(dmctx, parent_node, (void *)model, inst) == DM_STOP)
 			break;
 	}
 	return 0;
@@ -46,40 +106,30 @@ int browseDeviceInfoSupportedDataModelInst(struct dmctx *dmctx, DMNODE *parent_n
 **************************************************************/
 int get_DeviceInfo_SupportedDataModelNumberOfEntries(char *refparam, struct dmctx *ctx, void *data, char *instance, char **value)
 {
-	dmasprintf(value, "%d", ARRAY_SIZE(Data_Models));
+	int cnt = get_number_of_entries(ctx, data, instance, browseDeviceInfoSupportedDataModelInst);
+	dmasprintf(value, "%d", cnt);
 	return 0;
 }
 
 static int get_DeviceInfoSupportedDataModel_Alias(char *refparam, struct dmctx *ctx, void *data, char *instance, char **value)
 {
-	struct uci_section *s = NULL;
-
-	uci_path_foreach_option_eq(bbfdm, "dmmap", "data_model", "data_model_inst", instance, s) {
-		dmuci_get_value_by_section_string(s, "alias", value);
-		break;
-	}
-	if ((*value)[0] == '\0')
-		dmasprintf(value, "cpe-%s", instance);
+	dmasprintf(value, "cpe-%s", instance);
 	return 0;
 }
 
 static int set_DeviceInfoSupportedDataModel_Alias(char *refparam, struct dmctx *ctx, void *data, char *instance, char *value, int action)
 {
-	struct uci_section *s = NULL, *dmmap = NULL;
+	char *alias = NULL;
 
 	switch (action)	{
 		case VALUECHECK:
-			if (bbfdm_validate_string(ctx, value, -1, 64, NULL, NULL))
-				return FAULT_9007;
+			get_DeviceInfoSupportedDataModel_Alias(refparam, ctx, data, instance, &alias);
+			if (DM_STRCMP(alias, value) != 0) {
+				bbfdm_set_fault_message(ctx, "Setting the Alias of SupportedDataModel is not supported");
+				return FAULT_9001;
+			}
 			break;
 		case VALUESET:
-			uci_path_foreach_option_eq(bbfdm, "dmmap", "data_model", "data_model_inst", instance, s) {
-				dmuci_set_value_by_section_bbfdm(s, "alias", value);
-				return 0;
-			}
-			dmuci_add_section_bbfdm("dmmap", "data_model", &dmmap);
-			dmuci_set_value_by_section(dmmap, "data_model_inst", instance);
-			dmuci_set_value_by_section(dmmap, "alias", value);
 			break;
 	}
 	return 0;
@@ -87,19 +137,19 @@ static int set_DeviceInfoSupportedDataModel_Alias(char *refparam, struct dmctx *
 
 static int get_DeviceInfoSupportedDataModel_URL(char *refparam, struct dmctx *ctx, void *data, char *instance, char **value)
 {
-	*value = dmstrdup(((struct Supported_Data_Models *)data)->url);
+	*value = dmstrdup(((struct data_model *)data)->url);
 	return 0;
 }
 
 static int get_DeviceInfoSupportedDataModel_URN(char *refparam, struct dmctx *ctx, void *data, char *instance, char **value)
 {
-	*value = dmstrdup(((struct Supported_Data_Models *)data)->urn);
+	*value = dmstrdup(((struct data_model *)data)->urn);
 	return 0;
 }
 
 static int get_DeviceInfoSupportedDataModel_Features(char *refparam, struct dmctx *ctx, void *data, char *instance, char **value)
 {
-	*value = dmstrdup(((struct Supported_Data_Models *)data)->features);
+	*value = dmstrdup(((struct data_model *)data)->features);
 	return 0;
 }
 

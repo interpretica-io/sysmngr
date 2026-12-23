@@ -1,0 +1,26 @@
+{
+  "root_datamodel_version": "2.22",
+  "cwmp": [
+    {
+      "url": "https://cwmp-data-models.broadband-forum.org/tr-181-2-22-0-cwmp.xml",
+      "urn": "urn:broadband-forum-org:tr-181-2-22-0-cwmp",
+      "features": "DNSClient,DNSServer,Firewall,IPv6,NAT,Router"
+    },
+    {
+      "url": "https://cwmp-data-models.broadband-forum.org/tr-104-2-0-2-cwmp.xml",
+      "urn": "urn:broadband-forum-org:tr-104-2-0-2-cwmp",
+      "depends": [
+        "/usr/share/voice/voice.json"
+      ]
+    }
+  ],
+  "usp": [
+    {
+      "urn": "urn:broadband-forum-org:tr-181-2-22-0-usp"
+    },
+    {
+      "urn": "urn:broadband-forum-org:tr-104-2-0-2-usp",
+      "path": "Device.Services.VoiceService."
+    }
+  ]
+}
